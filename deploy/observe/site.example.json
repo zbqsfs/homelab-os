@@ -1,0 +1,18 @@
+{
+  "hostName":"Lab router",
+  "gatewayIp":"192.0.2.1",
+  "lanSubnet":"192.0.2.0/24",
+  "allowedHosts":["console.home.example"],
+  "privateDomains":["home.example"],
+  "protectedDomains":["console.home.example"],
+  "driveRoots":[],
+  "storageMounts":{
+    "primaryMount":"/mnt/hl-data",
+    "routerDataDir":"/mnt/hl-data/apps/hl-home",
+    "primaryBlockDev":"/dev/disk/by-uuid/REPLACE-WITH-VERIFIED-ID"
+  },
+  "escapeInterface":"",
+  "infraMacs":[],
+  "switches":[{"id":"switch:lab","name":"Lab switch"}],
+  "apNodes":[{"id":"north","name":"Lab A","switch":"switch:lab"},{"id":"south","name":"Lab B","switch":"switch:lab"}]
+}

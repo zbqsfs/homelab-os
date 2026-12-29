@@ -19,8 +19,7 @@ notify.json
 bluetooth-aliases.json
 
 # Private site data, never commit
-/site.json
-/agent/site.json
+site.json
 auth.json
 api-tokens.json
 host-services.json
@@ -30,3 +29,9 @@ floorplan-layout.json
 
 # Local promo material
 /marketing/
+
+# Local observe profile and databases
+observe.json
+history.db*
+agent/homelab-observe
+agent/hlctl

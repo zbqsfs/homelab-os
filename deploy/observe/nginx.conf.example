@@ -1,0 +1,33 @@
+# Review only. Replace the documentation IPs, name and paths together.
+# This binds only the chosen LAN address. No default server or Internet listener.
+server {
+    listen 192.0.2.1:443 ssl;
+    server_name console.home.example;
+    ssl_certificate     /etc/nginx/private/console.example.chain.pem;
+    ssl_certificate_key /etc/nginx/private/console.example.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    if ($ssl_server_name != console.home.example) { return 421; }
+    if ($host != console.home.example) { return 421; }
+    allow 192.0.2.101;
+    deny all;
+
+    location / {
+        proxy_pass http://127.0.0.1:4180;
+        proxy_http_version 1.1;
+        proxy_set_header Host console.home.example;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Forwarded "";
+        # Root-only snippet with exactly: proxy_set_header X-HL-Proxy "...";
+        include /etc/nginx/private/homelab-observe-header.conf;
+        proxy_set_header Connection "";
+        proxy_set_header Upgrade "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 75s;
+        client_max_body_size 64k;
+        access_log off;
+    }
+}

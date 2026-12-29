@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "offline": true,
+  "idle": true,
+  "device": "/dev/disk/by-uuid/REPLACE-WITH-VERIFIED-ID",
+  "mounted": true,
+  "writable": true,
+  "executable": true,
+  "freeBytes": 1073741824,
+  "freeInodes": 4096,
+  "controllers": ["cpu", "memory", "pids"],
+  "delegated": ["cpu", "memory", "pids"],
+  "listeners": [80, 443],
+  "rules": []
+}

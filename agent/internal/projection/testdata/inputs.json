@@ -1,0 +1,81 @@
+{
+  "ips": {
+    "updated": 1767225600, "stale": false,
+    "rows": [
+      {"ip":"192.0.2.10", "plan":"实验主机", "fixed":true, "devices":[{"mac":"02:00:00:00:10:10", "name":"Lab Host", "sources":["dhcp","fdb"],"state":"REACHABLE","groups":["计算"]}]},
+      {"ip":"192.0.2.30", "plan":"应用", "fixed":true, "devices":[{"mac":"02:00:00:00:10:30", "name":"Index", "sources":["macvlan"],"running":true,"network_connected":true}]},
+      {"ip":"192.0.2.41", "plan":"网络", "fixed":true, "devices":[{"mac":"02:00:00:00:20:01","name":"Lab A", "managed_ap":true, "sources":["ac"],"state":"online"}]},
+      {"ip":"192.0.2.42", "plan":"网络", "fixed":true, "devices":[{"mac":"02:00:00:00:20:02","name":"Lab B", "managed_ap":true, "sources":["ac"],"state":"online"}]},
+      {"ip":"192.0.2.77", "plan":"保留", "label":"备用终端", "fixed":true, "devices":[{"mac":"02:00:00:00:00:77","name":"Spare","sources":["manual","dhcp","history"],"state":"STALE"}]},
+      {"ip":"192.0.2.121","pool":true,"plan":"移动终端","fixed":false,"devices":[{"mac":"02:00:00:00:01:21","name":"Tablet","groups":["移动"],"sources":["wifi","lease"],"wifi":{"ap":"Lab A","ip":"192.0.2.41"},"expires":1767229200,"since":1767225000}]},
+      {"ip":"192.0.2.122","pool":true,"plan":"移动终端","fixed":false,"devices":[{"mac":"02:00:00:00:01:22","name":"Notebook","groups":["计算"],"sources":["wifi"],"wifi":{"ap":"Lab B","ip":"192.0.2.42"}}]},
+      {"ip":"192.0.2.125","pool":true,"plan":"传感器","fixed":false,"devices":[{"mac":"02:00:00:00:01:25","name":"Sensor","sources":["ha","lease"],"state":"STALE","ha":{"available":3,"total":4}}]}
+    ]
+  },
+  "nav": {
+    "groups":[{"id":"docs","name":"知识库"}],
+    "services":[
+      {"id":"catalog","name":"图书目录","group":"docs","visible":true,"url":"https://books.home.example/","hostId":"nas:files","containerIds":["library","catalog-db"]},
+      {"id":"search","name":"文档搜索","group":"docs","visible":true,"url":"https://search.home.example/","hostId":"nas:files","containerIds":["index"]},
+      {"id":"sensor","name":"温湿度监测","visible":true,"display_only":true,"hostId":"vm:automation"},
+      {"id":"retired","name":"Legacy","disabled":true},
+      {"id":"hidden","visible":false}
+    ]
+  },
+  "status": {"services":[{"id":"catalog","status":"up","last_check_ts":1767225500},{"id":"search","status":"paused"},{"id":"sensor","status":"unknown"}]},
+  "ac": {
+    "version":1,"updated":1767225600000,"controller":{"id":"lab","name":"Lab AC","ip":"192.0.2.40"},
+    "summary":{"ap_number":2,"ap_online":2,"client_online":2},
+    "aps":[
+      {"id":"north","name":"Lab A","model":"FIT-A","status":"online","ip":"192.0.2.41","mac":"02:00:00:00:20:01",
+       "radios":[{"band":"5 GHz","channel":36,"widthMHz":80,"powerDbm":15,"ssids":["Lab"]},{"band":"2.4 GHz","channel":6,"widthMHz":20,"ssids":["Lab"]}]},
+      {"id":"south","name":"Lab B","model":"FIT-B","status":"online","ip":"192.0.2.42","mac":"02:00:00:00:20:02",
+       "radios":[{"band":"2.4 GHz","channel":1,"widthMHz":20,"powerDbm":14,"ssids":["Lab"]}]}
+    ],
+    "clients":[
+      {"mac":"02:00:00:00:01:21","ip":"192.0.2.121","apId":"north","ssid":"Lab","band":"5 GHz","rssi":-54,"connectedSeconds":620},
+      {"mac":"02:00:00:00:01:22","ip":"192.0.2.122","apId":"south","ssid":"Lab","band":"2.4 GHz","rssi":-71,"connectedSeconds":469}
+    ]
+  },
+  "pve": {
+    "version":1,"updated":1767225600,
+    "hosts":[{"id":"compute","name":"Lab PVE","status":"online","cpu":17.6,"memoryUsed":4294967296,"memoryTotal":12884901888}],
+    "vms":[{"id":"edge","name":"Router VM","hostId":"compute","status":"running","cpu":12.1,"memoryUsed":858993459,"memoryTotal":2147483648},
+           {"id":"automation","name":"Automation VM","hostId":"compute","status":"running","cpu":5.7,"memoryUsed":2147483648,"memoryTotal":4294967296}],
+    "interfaces":[{"id":"uplink","name":"Uplink","hostId":"compute","status":"online","speedMbps":2500},{"id":"lab-bridge","name":"Lab Bridge","hostId":"compute","kind":"bridge","status":"online"},
+                  {"id":"guest","name":"VirtIO","hostId":"compute","vmId":"edge","bridgeId":"lab-bridge","status":"online"}],
+    "volumes":[{"id":"vmpool","name":"Guest pool","hostId":"compute","kind":"pool","total":137438953472,"used":57982058496,"status":"online"}]
+  },
+  "nas":{
+    "version":1,"updated":1767225600,
+    "hosts":[{"id":"files","name":"Lab NAS","status":"online","cpu":8.2,"memoryUsed":3221225472,"memoryTotal":8589934592}],
+    "vms":[{"id":"archiver","name":"Archive VM","hostId":"files","status":"stopped"}],
+    "volumes":[{"id":"docs","name":"Documents","hostId":"files","kind":"volume","total":1099511627776,"used":408021893120,"status":"online"}],
+    "containers":[
+      {"id":"library","name":"book-ui","hostId":"files","project":"catalog","service":"web","status":"running","health":"healthy","network":"bridge","ports":["8443/tcp"]},
+      {"id":"catalog-db","name":"book-cache","hostId":"files","project":"catalog","service":"cache","status":"running","network":"bridge"},
+      {"id":"index","name":"search-box","hostId":"files","project":"search","service":"index","status":"running","network":"macvlan","ip":"192.0.2.30","mac":"02:00:00:00:10:30"},
+      {"id":"old","name":"legacy-ui","hostId":"files","project":"archive","service":"web","standby":true,"status":"exited"}
+    ]
+  },
+  "ha":{
+    "version":1,"updated":1767225600,
+    "rooms":[{"id":"a","name":"区域 A","presence":true,"lux":233,"status":"available","updatedAt":1767225599},
+             {"id":"b","name":"区域 B","presence":false,"lux":0,"status":"available","updatedAt":1767225590},
+             {"id":"c","name":"区域 C","status":"unavailable"}],
+    "bluetooth":[{"id":"sensor","name":"BLE Sensor","roomId":"a","battery":82,"status":"available","source":"Relay A"}]
+  },
+  "version":{"version":"v1.20.0","meta":true},
+  "configs":{"mode":"rule"},
+  "proxies":{"proxies":{
+    "GLOBAL":{"type":"Selector","now":"Main","all":["Main","Fallback","DIRECT","REJECT"]},
+    "Main":{"type":"Selector","now":"Fallback","all":["Fallback","Edge B"]},
+    "Fallback":{"type":"Fallback","now":"Edge A","all":["Edge A","Edge B"]},
+    "Edge A":{"type":"Test","alive":true,"history":[{"delay":33}]},
+    "Edge B":{"type":"Test","alive":true,"history":[{"delay":85}]},
+    "DIRECT":{"type":"Direct"},"REJECT":{"type":"Reject"}
+  }},
+  "connections":{"uploadTotal":983040,"downloadTotal":23465984,"connections":[
+    {"id":"demo-a","start":"2025-12-31T23:56:00Z","metadata":{"sourceIP":"192.0.2.121","network":"tcp"},"chains":["Edge B","Main"],"upload":33123,"download":234511},
+    {"id":"demo-b","metadata":{"sourceIP":"192.0.2.122","network":"udp"},"chains":["DIRECT"],"upload":1280,"download":640}]}
+}

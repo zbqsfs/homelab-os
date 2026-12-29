@@ -9,7 +9,13 @@ window.addEventListener("vite:preloadError", (event) => {
 watchPageUpdates();
 
 // Texts are resolved while modules load, so the app may only be imported once the language is set.
-void bootLang().then(() => import("./render"));
+void bootLang().then(async () => {
+  if (document.querySelector('meta[name="homelab-profile"][content="observe"]')) {
+    await import("./features/household/render");
+  } else {
+    await import("./render");
+  }
+});
 
 if (typeof window !== "undefined" && "serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {

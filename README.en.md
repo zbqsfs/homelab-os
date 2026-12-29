@@ -1,5 +1,7 @@
 # HomeLab OS
 
+**Local adaptation** · See the [household observation guide in Chinese](docs/OBSERVE.zh-CN.md) for the separate read-only service. The original deployment steps below apply to legacy sites.
+
 <a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/431583/daily?language=Go&amp;theme=dark" />

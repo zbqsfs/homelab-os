@@ -1,0 +1,43 @@
+{
+  "version":1,
+  "mode":"observe",
+  "clients":["192.0.2.101"],
+  "retentionDays":7,
+  "protected":["device:02:00:00:00:10:10"],
+  "topology":{
+    "nodes":[
+      {"id":"pve:compute","kind":"host","name":"Lab PVE"},
+      {"id":"vm:edge","kind":"vm","name":"Router VM","parentId":"pve:compute"},
+      {"id":"vm:automation","kind":"vm","name":"Automation VM","parentId":"pve:compute"},
+      {"id":"nas:files","kind":"host","name":"Lab NAS"},
+      {"id":"vmm:archiver","kind":"vm","name":"Archive VM","parentId":"nas:files"}
+    ],
+    "edges":[]
+  },
+  "links":{
+    "router":"https://edge.home.example/",
+    "openclash":"https://edge.home.example/openclash",
+    "ac":"https://wireless.home.example/",
+    "homeport":"https://nav.home.example/nav",
+    "pcc":"https://proxy.home.example/",
+    "ha":"https://automation.home.example/",
+    "pve":"https://compute.home.example/",
+    "dsm":"https://files.home.example/"
+  },
+  "serviceHosts":["books.home.example","search.home.example"],
+  "sources":{
+    "wan":{"interval":1,"ttl":4,"timeout":2},
+    "devices":{"interval":10,"ttl":25,"timeout":3},
+    "ips":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":60,"ttl":150,"timeout":4},
+    "nav":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":120,"ttl":300,"timeout":3},
+    "status":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":60,"ttl":180,"timeout":3},
+    "ac":{"origin":"https://metrics.home.example","address":"192.0.2.20","credential":"HL_AC_TOKEN","interval":60,"ttl":150,"timeout":4},
+    "pve":{"origin":"https://metrics.home.example","address":"192.0.2.20","credential":"HL_PVE_TOKEN","interval":60,"ttl":180,"timeout":4},
+    "nas":{"origin":"https://metrics.home.example","address":"192.0.2.20","credential":"HL_NAS_TOKEN","interval":120,"ttl":300,"timeout":4},
+    "ha":{"origin":"https://metrics.home.example","address":"192.0.2.20","credential":"HL_HA_TOKEN","interval":60,"ttl":150,"timeout":4},
+    "version":{"credential":"MIHOMO_SECRET","interval":120,"ttl":250,"timeout":2},
+    "configs":{"credential":"MIHOMO_SECRET","interval":30,"ttl":75,"timeout":2},
+    "proxies":{"credential":"MIHOMO_SECRET","interval":15,"ttl":45,"timeout":3},
+    "connections":{"credential":"MIHOMO_SECRET","interval":2,"ttl":5,"timeout":2}
+  }
+}

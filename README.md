@@ -1,5 +1,7 @@
 # HomeLab OS
 
+**本地适配分支**　家庭观测版使用独立入口，见[使用与隔离验收](docs/OBSERVE.zh-CN.md)。下文的原版部署步骤只适用于旧站点。
+
 <a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/431583/daily?language=Go&amp;theme=dark" />

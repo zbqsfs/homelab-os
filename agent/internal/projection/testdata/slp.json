@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "updated": "2026-01-01T00:00:00Z",
+  "controller": {"id":"lab","name":"Controller"},
+  "pages": [
+    {"method":"get","module":"apmng_status","table":"apmng_status","total":1,"offset":0,
+     "rows":[{"ap_number":"2","ap_online":"1","client_online":"1"}]},
+    {"method":"get","module":"apmng_set","table":"ap_list","total":2,"offset":0,
+     "rows":[{"ap_91":{"entry_id":"a","status":"2","model_id":999}},{"ap_93":{"entry_id":"b","status":"0"}}]},
+    {"method":"get","module":"apmng_status","table":"ap_list","total":2,"offset":0,
+     "rows":[{"ap_5":{"entry_id":"b","entry_name":"B","model_name":"FIT-B"}}]},
+    {"method":"get","module":"apmng_status","table":"ap_list","total":2,"offset":1,
+     "rows":[{"ap_4":{"entry_id":"a","entry_name":"Lab%20A","model_name":"FIT-A","ip":"192.0.2.41","mac":"02-00-00-00-20-01"}}]},
+    {"method":"get","module":"apmng_client","table":"client_list","total":1,"offset":0,
+     "rows":[{"host_3":{"mac":"02%3A00%3A00%3A00%3A01%3A21","ip":"192.0.2.121","ap_name":"Lab%20A",
+       "connect_time":"87","rf_entry":[{"rf_1":{"freq_name":"2.4GHz","rssi":"-49"}},{"rf_2":{"freq_name":"5GHz","rssi":"-60","active":"1"}}]}}]},
+    {"method":"get","module":"apmng_rf","table":"rf_entry","total":2,"offset":0,
+     "rows":[{"ap_id":"a","entry_id":1,"freq_name":"2.4GHz","channel":11},{"ap_id":"a","entry_id":2,"freq_name":"5GHz","channel":48,"width_mhz":80,"power_dbm":15}]},
+    {"method":"get","module":"apmng_wserv","table":"wlan_serv","total":1,"offset":0,
+     "rows":[{"ap_id":"a","rf_id":2,"ssid":"Lab%2520A","key":"redaction-fixture"}]}
+  ]
+}

@@ -3,6 +3,8 @@ import { N150Chassis } from "./N150Chassis";
 import type { DeviceKind, EthernetPort } from "../types/network";
 
 export type GlyphKind =
+  | "fit-ap"
+  | "virtual-machine"
   | "isp"
   | "gateway"
   | "switch"
@@ -200,6 +202,24 @@ export function HardwareGlyph({
   const inner = (() => {
     switch (kind) {
       /* ==================== NETWORK HARDWARE ==================== */
+      case "fit-ap":
+        return (
+          <svg viewBox="0 0 48 48" className={productClass} aria-hidden="true">
+            <rect x="5" y="7" width="38" height="37" rx="10" fill="#9baabc" />
+            <rect x="5" y="4" width="38" height="37" rx="10" fill="#f4f7fb" stroke="#bdc9d9" />
+            <rect x="10" y="9" width="28" height="27" rx="7" stroke="#e2e8f0" fill="white" />
+            <path d="M21 29h6" stroke="#3696e8" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        );
+      case "virtual-machine":
+        return (
+          <svg viewBox="0 0 48 48" className={productClass} aria-hidden="true">
+            <rect x="9" y="5" width="35" height="29" rx="4" fill="#7e96b6" />
+            <rect x="3" y="11" width="35" height="29" rx="4" fill="#b4c5da" stroke="#ecf1f8" />
+            <rect x="6" y="14" width="29" height="21" rx="2" fill="#284866" />
+            <path d="m11 20 5 4-5 4m9 0h8" fill="none" stroke="#83ccff" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        );
       case "isp":
         return (
           <svg viewBox="0 0 256 256" fill="none" className="h-11 w-11 drop-shadow-[0_2px_4px_rgba(0,111,255,0.2)]" aria-label={tr("中国电信")}>

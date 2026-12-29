@@ -538,7 +538,7 @@ function dockerCall(path: string, method: string): unknown {
 export const routes = { GET, POST, DELETE };
 
 export async function api(url: URL, init: RequestInit = {}): Promise<Response> {
-  if (url.pathname === "/mcp") return refuse();
+  if (url.pathname === "/mcp" || url.pathname === "/api/v1/auth/logout" || /^\/api\/v1\/household(?:\/|$)/.test(url.pathname)) return refuse();
   const path = url.pathname.replace(/^\/api\/v1\//, ""), method = (init.method ?? "GET").toUpperCase();
   let body: Record<string, any> = {};
   if (typeof init.body === "string" && init.body.startsWith("{")) body = JSON.parse(init.body);
