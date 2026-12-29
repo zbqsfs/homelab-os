@@ -96,6 +96,9 @@ func TestAliasesCorruptBackupAndWriteLockout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := &Agent{life: agentLifecycle{cfg: Config{DataDir: dir}, ctx: ctx, cancel: cancel}, clients: agentClientIdentity{aliases: map[string]string{}}}
+	// loadAliases may enqueue an audit write. The deferred cancel runs before
+	// cleanup, then the worker must drain before TempDir removes the files.
+	t.Cleanup(a.life.workers.Wait)
 	a.loadAliases()
 
 	if !a.clients.aliasesCorrupt.Load() {

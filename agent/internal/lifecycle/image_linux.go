@@ -75,6 +75,7 @@ type entry struct {
 }
 
 type state struct {
+	Manual         bool             `json:"manual,omitempty"`
 	AuthBase       string           `json:"authBase,omitempty"`
 	SessionVersion int              `json:"sessionVersion,omitempty"`
 	Revision       string           `json:"revision"`
@@ -113,7 +114,7 @@ func (s state) validate() error {
 		return errors.New("invalid ledger files or release")
 	}
 	for name, e := range s.Files {
-		if !allowed(name) || !digestRE.MatchString(e.SHA256) || e.Mode&^0777 != 0 || e.Size < 0 || e.Size > maxImage {
+		if (s.Manual && slices.Contains(serviceFiles, name)) || !allowed(name) || !digestRE.MatchString(e.SHA256) || e.Mode&^0777 != 0 || e.Size < 0 || e.Size > maxImage {
 			return errors.New("invalid ownership record")
 		}
 		if name == startLink || name == stopLink {
@@ -136,6 +137,9 @@ func (s state) validate() error {
 	}
 	for _, p := range []string{binary, app + "/dist/index.html", keepFile, initFile, startLink, stopLink} {
 		required := s.Phase == "installed" || s.Phase == "disabled" && p != startLink && p != stopLink
+		if s.Manual && slices.Contains(serviceFiles, p) {
+			required = false
+		}
 		if _, ok := s.Files[p]; ok != required {
 			return errors.New("inconsistent image state")
 		}
@@ -143,7 +147,7 @@ func (s state) validate() error {
 	return nil
 }
 
-func checkPath(r *os.Root, path string) error {
+func checkPath(r tree, path string) error {
 	for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
 		st, err := r.Lstat(dir)
 		if os.IsNotExist(err) {
@@ -152,11 +156,14 @@ func checkPath(r *os.Root, path string) error {
 		if err != nil || !st.IsDir() {
 			return fmt.Errorf("unsafe directory %s", dir)
 		}
+		if _, ok := r.(volumeTree); ok && dir == volume {
+			break
+		}
 	}
 	return nil
 }
 
-func inspect(r *os.Root, path string, limit int64) (entry, []byte, error) {
+func inspect(r tree, path string, limit int64) (entry, []byte, error) {
 	if err := checkPath(r, path); err != nil {
 		return entry{}, nil, err
 	}
@@ -253,7 +260,7 @@ func loadBundle(dir string) (string, map[string][]byte, error) {
 	return digestOf(sums), files, nil
 }
 
-func configFiles(r *os.Root, dir, device string) (map[string][]byte, error) {
+func configFiles(r tree, dir, device string) (map[string][]byte, error) {
 	values := map[string][]byte{}
 	for _, name := range privateFiles {
 		e, b, err := inspect(r, filepath.Join(dir, filepath.Base(name)), maxMetadata)
@@ -298,7 +305,7 @@ func authStamp(b []byte) (string, int, error) {
 	return digestOf(v), n, nil
 }
 
-func syncLogout(r *os.Root, s *state) error {
+func syncLogout(r tree, s *state) error {
 	if s.Phase == "clean" {
 		return nil
 	}

@@ -35,3 +35,13 @@ observe.json
 history.db*
 agent/homelab-observe
 agent/hlctl
+
+# Private, time-limited local operator grants
+operations.json
+operations-state.json
+bridge.json
+agent/hlops
+agent/hl-rescue
+agent/hl-share
+agent/hl-container-bridge
+agent/hl-brief

@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -80,6 +81,13 @@ def launch(stack, *cmd, **kw):
     process = stack.enter_context(subprocess.Popen(cmd, **kw))
     stack.callback(process.terminate)
     return process
+
+
+def ready(port):
+    # nginx -t may leave a pid file before workers accept connections.
+    with socket.socket() as conn:
+        conn.settimeout(.2)
+        return conn.connect_ex(("127.0.0.1",port)) == 0
 
 
 def check_hop(work):
@@ -180,7 +188,8 @@ def main():
         wait_for((work / "header.conf").exists, agent)
         run(*nginx, "-t")
         edge = launch(stack, *nginx, "-g", "daemon off;")
-        wait_for((work / "logs/nginx.pid").exists, edge)
+        wait_for(lambda: ready(17418), agent)
+        wait_for(lambda: ready(17443), edge)
         check_hop(work)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=True,

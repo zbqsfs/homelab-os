@@ -17,6 +17,7 @@ import (
 )
 
 type Report struct {
+	PlanDigest    string   `json:"planDigest,omitempty"`
 	TargetPhase   string   `json:"targetPhase,omitempty"`
 	TargetRelease string   `json:"targetRelease,omitempty"`
 	Scope         string   `json:"scope"`
@@ -51,10 +52,15 @@ func (r *Report) check() error {
 
 // PreflightLive deliberately exposes no mutation action. Read-only commands
 // are fixed and run without a shell; raw firewall data stays on the host.
-func PreflightLive(device string) (Report, error) {
+func PreflightLive(device string) (Report, error) { return hostChecks(device, false, false) }
+func hostChecks(device string, manual, teardown bool) (Report, error) {
 	r := Report{Scope: "linux/amd64 host inspection only", Device: device,
 		Dependencies: []string{"root", "procd", "nginx TLS vhost + password", "nft", "tc inventory", "cgroup v2 cpu memory pids", "dedicated rw,exec volume", "reviewed offline release"},
 		Changes:      []string{"proposed: /" + app, "proposed: /" + ledger, "proposed: /" + initFile, "proposed: /" + keepFile, "proposed: /" + startLink, "proposed: /" + stopLink},
+	}
+	if manual {
+		r.Scope = "manual observer on dedicated volume; stopped files only"
+		r.Changes = nil
 	}
 	if runtime.GOARCH != "amd64" || os.Geteuid() != 0 {
 		r.block(errors.New("linux/amd64 root required for host checks"))
@@ -69,14 +75,31 @@ func PreflightLive(device string) (Report, error) {
 	if _, err := os.Lstat(probe); os.IsNotExist(err) {
 		probe = "/" + volume + "/apps"
 	}
-	r.block(CheckVolume(probe, "/"+volume, device, minSpace))
-	r.block(CheckControllers())
+	if manual {
+		probe = "/" + volume + "/apps"
+	}
+	reserve := uint64(minSpace)
+	if teardown {
+		reserve = 8 << 20
+	} else {
+		r.block(CheckControllers())
+	}
+	r.block(CheckVolume(probe, "/"+volume, device, reserve))
 	var st unix.Statfs_t
 	if unix.Statfs("/"+volume, &st) == nil {
 		r.FreeBytes = st.Bavail * uint64(st.Bsize)
 		r.FreeInodes = st.Ffree
 	}
-	for _, p := range []string{"/etc/homelab-safeops/pending.json", "/etc/init.d/homelab-agent", "/etc/init.d/homelab-guardian", "/" + app, "/" + ledger, "/" + initFile, "/" + keepFile, "/" + startLink, "/" + stopLink, cgroup + "homelab-observe"} {
+	forbidden := []string{"/etc/homelab-safeops/pending.json", "/etc/init.d/homelab-agent", "/etc/init.d/homelab-guardian", "/" + initFile, "/" + keepFile, "/" + startLink, "/" + stopLink}
+	if manual {
+		forbidden = append(forbidden, "/"+app+"/nikki-mixin.pending-rollback.yaml", "/"+history+"-wal", "/"+history+"-shm", "/"+history+"-journal")
+		if _, err := os.Lstat(cgroup + "homelab-observe"); !os.IsNotExist(err) {
+			r.block(CheckIdleGroup(cgroup + "homelab-observe"))
+		}
+	} else {
+		forbidden = append(forbidden, "/"+app, "/"+ledger, cgroup+"homelab-observe")
+	}
+	for _, p := range forbidden {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			r.block(fmt.Errorf("review existing or inaccessible %s", p))
 		}

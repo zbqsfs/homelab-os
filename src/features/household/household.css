@@ -78,6 +78,7 @@
 .hh-empty, .hh-failed, .hh-speed { color: var(--u5-ink-3); display: grid; justify-items: center; align-content: center; min-height: 112px; gap: 12px; }
 .hh-failed { min-height: 100dvh; }
 .hh-speed { min-height: 200px; }
+.hh-confirm, .hh-intents .u5-btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .hh-alert { color: var(--u5-bad); display: flex; gap: 8px; justify-content: center; align-items: center; }
 a.hh-alert { color: var(--u5-blue); }
 .hh-search { width: min(52%, 248px); }

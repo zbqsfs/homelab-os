@@ -30,6 +30,7 @@ type Source struct {
 	Timeout    int    `json:"timeout"`
 }
 type Profile struct {
+	Probes        *Probes           `json:"probes,omitempty"`
 	Version       int               `json:"version"`
 	Mode          string            `json:"mode"`
 	Clients       []string          `json:"clients"`
@@ -140,8 +141,8 @@ func (p *Profile) validate() error {
 	if err != nil || !allowedLAN(netw) || !usable(netw, ip) {
 		return errors.New("invalid gateway or LAN")
 	}
-	if len(s.AllowedHosts) == 0 || len(p.Clients) == 0 || p.Version != 1 || p.Mode != "observe" || p.RetentionDays < 1 || p.RetentionDays > 90 {
-		return errors.New("require v1 observe, explicit hosts and clients, retentionDays 1..90")
+	if len(s.AllowedHosts) == 0 || len(p.Clients) == 0 || p.Version != 1 || !p.validProbes() || p.RetentionDays < 1 || p.RetentionDays > 90 {
+		return errors.New("require v1 observe or explicitly scoped probe mode, explicit hosts and clients, retentionDays 1..90")
 	}
 	for _, h := range s.AllowedHosts {
 		if !hostPattern.MatchString(h) || strings.Contains(h, "..") {

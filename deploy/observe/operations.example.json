@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "enabled": false,
+  "expiresAt": "2000-01-01T00:00:00Z",
+  "protected": {
+    "ha": ["switch.lab_infrastructure"],
+    "pve": ["900", "901"]
+  },
+  "targets": {
+    "lamp": {
+      "kind": "ha",
+      "id": "light.lab",
+      "host": "automation.home.example",
+      "address": "192.0.2.45",
+      "port": 443,
+      "credential": "HL_MANAGED_HA_TOKEN"
+    }
+  }
+}

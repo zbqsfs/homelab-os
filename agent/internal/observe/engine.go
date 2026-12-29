@@ -287,14 +287,8 @@ func (e *engine) run(ctx context.Context, fetch readFunc) error {
 			}
 			if e.storageError {
 				e.pollCancel()
-				e.reset()
-				for _, x := range e.entries {
-					if x.Status == "pending" {
-						x.Status = "unavailable"
-						x.Reason = "storage"
-					}
-				}
-				e.setStates()
+				e.mu.Unlock()
+				return errors.New("storage or trial prerequisites lost")
 			}
 			e.mu.Unlock()
 		}

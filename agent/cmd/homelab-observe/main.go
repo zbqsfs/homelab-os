@@ -21,6 +21,7 @@ func main() {
 	debug.SetMemoryLimit(160 << 20)
 	time.Local = time.FixedZone("Asia/Shanghai", 8*3600)
 	syscall.Umask(0077)
+	duration := flag.Duration("trial", 24*time.Hour, "bounded manual trial (max 72h)")
 	dir := flag.String("data", "", "private directory")
 	dist := flag.String("static", "", "dist directory")
 	listen := flag.String("listen", "127.0.0.1:4180", "nginx upstream")
@@ -49,12 +50,14 @@ func main() {
 		log.Fatal(err)
 	}
 	if *check {
-		fmt.Println("observe v1 configuration OK (no host checks)")
+		fmt.Printf("%s v1 configuration OK (no host checks)\n", p.Mode)
 		return
 	}
+	// Let the monitor handle a closed stdout as a failed report and shut down cleanly.
+	signal.Ignore(syscall.SIGPIPE)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err = p.Serve(ctx, *listen, *dist, *url); err != nil {
+	if err = p.ServeTrial(ctx, *listen, *dist, *url, *duration); err != nil {
 		log.Fatal(err)
 	}
 }

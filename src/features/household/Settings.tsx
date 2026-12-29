@@ -43,7 +43,7 @@ export function Access() {
     <Panel title={<><IconEye size={17}/>{tr("只读模式")}</>} tools={<More to="devices">{tr("设备预览")}</More>}>
       <Row name={tr("网关策略")}>{tr("需独立恢复通道和域授权")}</Row>
       <Row name={tr("救援监听")}>{tr("未启用")}</Row>
-      <Row name={tr("测速与探测")}>{tr("仅限获准目标，当前禁用")}</Row>
+      <Row name={tr("测速与探测")}>{data.probeEnabled ? <More to="speed">{tr("仅限获准目标")}</More> : tr("仅限获准目标，当前禁用")}</Row>
       <Row name={tr("代理控制")}>{tr("由外部管理")} <Entry name="pcc"/></Row>
       <Row name={tr("服务与文件")}>{tr("由外部管理")} <Entry name="dsm"/></Row>
       <Row name="HA">{tr("仅允许读取快照")}</Row>

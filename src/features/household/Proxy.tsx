@@ -3,7 +3,7 @@ import { fmtBytes } from "../../lib/format";
 import { tr } from "../../i18n";
 import { CapsuleSeg } from "../../components/v5/UniFiPrimitives";
 import { DeviceIcon } from "../../components/DeviceIcon";
-import { IconChevronDown, IconLock, IconSpeed } from "../../components/v5/KubaiIcons";
+import { IconChevronDown } from "../../components/v5/KubaiIcons";
 import { matching } from "./model";
 import { Accounting, Traffic } from "./Traffic";
 import { Empty, More, Pair, Panel, Provenance, Query, Row, State, label, unit, useHome } from "./ui";
@@ -89,26 +89,5 @@ export function Connections() {
       {rows.length > limit && <button className="u5-btn u5-btn-secondary" onClick={() => increase(limit + 100)}>{tr("加载更多")}</button>}
     </Panel>
     <ProxyOrigin/>
-  </>;
-}
-
-const paths = [
-  { id: "lan", label: tr("内网"), from: tr("浏览器"), to: tr("控制台"), via: tr("不经代理") },
-  { id: "wan", label: tr("外网"), from: tr("网关"), to: tr("获准的测速服务"), via: tr("依实际选路") },
-  { id: "proxy", label: tr("代理"), from: tr("网关"), to: tr("获准的测速服务"), via: tr("指定代理路径") },
-];
-
-export function Speed() {
-  const [choice, choose] = useState("lan");
-  const path = paths.find((p) => p.id === choice)!;
-  return <>
-    <Panel title={<><IconSpeed size={18}/>{tr("测速")}</>} tools={<CapsuleSeg options={paths} value={choice} onChange={choose}/>}>
-      <div className="hh-speed"><IconLock size={28} variant="line-duo"/>{tr("只读模式下禁止主动测速")}</div>
-      <Row name={tr("测量端点")}>{path.from} ↔ {path.to}</Row>
-      <Row name={tr("选路")}>{path.via}</Row>
-      <Row name={tr("上传 / 下载")}>Mbps</Row>
-      <Row name={tr("启用条件")}>{tr("单独授权目标，验证并发限制和任务回收")}</Row>
-    </Panel>
-    <Provenance ids={["wan","configs"]} links={["router","openclash"]}/>
   </>;
 }

@@ -1,6 +1,6 @@
 # HomeLab OS
 
-**Local adaptation** · See the [household observation guide in Chinese](docs/OBSERVE.zh-CN.md) for the separate read-only service. The original deployment steps below apply to legacy sites.
+**Local adaptation** · See the [household observation guide in Chinese](docs/OBSERVE.zh-CN.md) for the separate read-only service and [the trial and operator guide](docs/TRIAL.zh-CN.md) for manual setup and optional tools. The original deployment steps below apply to legacy sites.
 
 <a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
   <picture>

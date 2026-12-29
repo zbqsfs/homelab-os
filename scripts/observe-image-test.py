@@ -94,6 +94,31 @@ def exercise(work, ctl, bundle):
     if report["phase"] != "clean" or remaining != baseline:
         raise RuntimeError("unexpected image residue")
 
+    # A separate image exercises the manual-only driver, including the
+    # digest review boundary. It must leave every system directory unchanged.
+    image = work / "trial"
+    image.mkdir()
+    for d in ("etc/init.d", "etc/rc.d", "lib/upgrade/keep.d", "mnt/hl-data/apps"):
+        (image / d).mkdir(parents=True)
+    shutil.copyfile(marker, image / marker.name)
+    root = image
+    original = fingerprint(root)
+    plan = invoke("trial-plan", "-action", "install", *first)
+    invoke("trial-install", *first, "-confirm-plan", "0" * 64, blocked=True)
+    if fingerprint(root) != original:
+        raise RuntimeError("manual plan or rejected change modified the image")
+    invoke("trial-install", *first, "-confirm-plan", plan["planDigest"])
+    invoke("trial-verify")
+    plan = invoke("trial-plan", "-action", "disable")
+    invoke("trial-disable", "-confirm-plan", plan["planDigest"])
+    plan = invoke("trial-plan", "-action", "uninstall")
+    invoke("trial-uninstall", "-keep-data", "-confirm-plan", plan["planDigest"])
+    report = invoke("trial-verify")
+    final = {k: v for k, v in fingerprint(root).items()
+             if not k.startswith(("mnt/hl-data/apps/hl-home", kept))}
+    if final != original or report["phase"] != "retained":
+        raise RuntimeError("manual image changed system files or lost data")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

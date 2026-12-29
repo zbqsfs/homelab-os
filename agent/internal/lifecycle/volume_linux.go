@@ -97,6 +97,9 @@ func checkMount(table, mount, dataDir, deviceID string) error {
 			return errors.New("system overlay device")
 		}
 		if point != mount {
+			if mount == "/"+volume && (point == "/"+ledger || strings.HasPrefix(point, "/"+ledger+"/")) {
+				return errors.New("nested lifecycle mount")
+			}
 			if strings.HasPrefix(point, dataDir+"/") || (strings.HasPrefix(point, mount+"/") && (point == dataDir || strings.HasPrefix(dataDir, point+"/"))) {
 				return errors.New("nested mount under or above data directory")
 			}

@@ -19,6 +19,16 @@ import (
 	"homelab-agent/internal/auth"
 )
 
+type cancelOnFlush struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w cancelOnFlush) Flush() {
+	w.ResponseRecorder.Flush()
+	w.cancel()
+}
+
 func TestEntryAndIsolation(t *testing.T) {
 	e := fixture(t)
 	p := e.profile
@@ -46,7 +56,13 @@ func TestEntryAndIsolation(t *testing.T) {
 			edit(req)
 		}
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, req)
+		if path == api+"/stream" {
+			ctx, stop := context.WithCancel(req.Context())
+			defer stop()
+			s.ServeHTTP(cancelOnFlush{w, stop}, req.WithContext(ctx))
+		} else {
+			s.ServeHTTP(w, req)
+		}
 		return w
 	}
 	get := func(path string) *httptest.ResponseRecorder { return send("GET", path, "", nil) }
@@ -120,7 +136,11 @@ func TestEntryAndIsolation(t *testing.T) {
 	if post("/preferences", `{"paused":false}`).Code != 200 || e.hist.paused {
 		t.Fatal("resume")
 	}
-	stream := send("GET", api+"/stream", "", func(r *http.Request) { c, cancel := context.WithCancel(r.Context()); cancel(); *r = *r.WithContext(c) })
+	stopped := send("GET", api+"/stream", "", func(r *http.Request) { c, cancel := context.WithCancel(r.Context()); cancel(); *r = *r.WithContext(c) })
+	if stopped.Code != 503 || stopped.Flushed {
+		t.Fatal("accepted stream on shutdown")
+	}
+	stream := get(api + "/stream")
 	if !stream.Flushed || !strings.Contains(stream.Body.String(), "event: sample") {
 		t.Fatal("stream")
 	}

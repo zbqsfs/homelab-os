@@ -18,7 +18,7 @@ import (
 type Options struct {
 	Root, Bundle, SHA256, Config, HistorySHA256, ConfirmPurge string
 	KeepData                                                  bool
-	PlanAction, ConfirmRevision                               string
+	PlanAction, ConfirmRevision, ConfirmPlan                  string
 	// ValidateConfig is the observer's complete profile check. It must be pure.
 	ValidateConfig func(string) error
 }
@@ -89,7 +89,7 @@ func checkDB(path string) error {
 	return nil
 }
 
-func checkHistory(r *os.Root, s *state, report *Report, op string, o Options) error {
+func checkHistory(r tree, s *state, report *Report, op string, o Options) error {
 	if s.Phase == "clean" {
 		return nil
 	}
@@ -111,7 +111,7 @@ func checkHistory(r *os.Root, s *state, report *Report, op string, o Options) er
 	return nil
 }
 
-func prepare(r *os.Root, before state, op string, o Options, device string, h hooks) (state, map[string][]byte, error) {
+func prepare(r tree, before state, op string, o Options, device string, h hooks) (state, map[string][]byte, error) {
 	next := before
 	next.Revision = revision()
 	next.Files = maps.Clone(before.Files)
@@ -147,8 +147,10 @@ func prepare(r *os.Root, before state, op string, o Options, device string, h ho
 			}
 		}
 		maps.Copy(files, release)
-		files[initFile] = []byte(strings.Replace(initTemplate, "@OBSERVER_SHA256@", sum(release[binary]), 1))
-		files[keepFile] = []byte("/" + initFile + "\n/" + startLink + "\n/" + stopLink + "\n")
+		if !next.Manual {
+			files[initFile] = []byte(strings.Replace(initTemplate, "@OBSERVER_SHA256@", sum(release[binary]), 1))
+			files[keepFile] = []byte("/" + initFile + "\n/" + startLink + "\n/" + stopLink + "\n")
+		}
 		for p, b := range files {
 			e := dataEntry(b, 0600)
 			if p == initFile || p == binary {
@@ -156,11 +158,13 @@ func prepare(r *os.Root, before state, op string, o Options, device string, h ho
 			}
 			next.Files[p] = e
 		}
-		for _, p := range []string{startLink, stopLink} {
-			files[p] = []byte(target)
-			e := dataEntry(files[p], 0777)
-			e.Link = target
-			next.Files[p] = e
+		if !next.Manual {
+			for _, p := range []string{startLink, stopLink} {
+				files[p] = []byte(target)
+				e := dataEntry(files[p], 0777)
+				e.Link = target
+				next.Files[p] = e
+			}
 		}
 		next.Release = sha
 		next.Phase = "installed"
@@ -206,6 +210,14 @@ func prepare(r *os.Root, before state, op string, o Options, device string, h ho
 		}
 		delete(next.Files, startLink)
 		delete(next.Files, stopLink)
+		if next.Manual {
+			meta, b, err := inspect(r, binary, maxImage)
+			if err != nil || meta != before.Files[binary] {
+				return fail(errors.New("binary changed before disable"))
+			}
+			files[binary] = b
+			next.Files[binary] = dataEntry(b, 0600)
+		}
 		next.Phase = "disabled"
 	case "uninstall":
 		if !o.KeepData {
@@ -257,6 +269,9 @@ func run(op string, o Options, h hooks) (Report, error) {
 	if err != nil {
 		return result, err
 	}
+	if s.Manual {
+		return result, errors.New("manual trial requires trial-specific commands")
+	}
 	result.Revision = s.Revision
 	result.Phase = s.Phase
 	result.Release = s.Release
@@ -264,6 +279,10 @@ func run(op string, o Options, h hooks) (Report, error) {
 		result.Pending = true
 		if op != "recover" {
 			return result, errors.New("unresolved transaction: inspect and run recover")
+		}
+		tx, readErr := readTx(r, pending)
+		if readErr != nil || tx.Before.Manual || tx.After.Manual {
+			return result, errors.New("unrecognized offline transaction")
 		}
 		if err := recoverTransaction(r, s); err != nil {
 			return result, err

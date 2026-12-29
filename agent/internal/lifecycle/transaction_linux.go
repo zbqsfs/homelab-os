@@ -39,7 +39,7 @@ func validID(s string) bool {
 	return err == nil && len(b) == 16
 }
 
-func verifyEntry(r *os.Root, path string, expected entry) error {
+func verifyEntry(r tree, path string, expected entry) error {
 	e, _, err := inspect(r, path, maxImage)
 	if os.IsNotExist(err) && expected == (entry{}) {
 		return nil
@@ -49,7 +49,7 @@ func verifyEntry(r *os.Root, path string, expected entry) error {
 	}
 	return nil
 }
-func readState(r *os.Root) (state, error) {
+func readState(r tree) (state, error) {
 	e, b, err := inspect(r, current, maxMetadata)
 	if os.IsNotExist(err) {
 		return state{Phase: "clean", Files: map[string]entry{}}, nil
@@ -60,7 +60,7 @@ func readState(r *os.Root) (state, error) {
 	}
 	return s, s.validate()
 }
-func readTx(r *os.Root, path string) (transaction, error) {
+func readTx(r tree, path string) (transaction, error) {
 	var tx transaction
 	e, b, err := inspect(r, path, maxMetadata)
 	if err != nil || e.Mode != 0600 || e.UID != uint32(os.Geteuid()) || json.Unmarshal(b, &tx) != nil || !validID(tx.After.Revision) {
@@ -72,7 +72,7 @@ func readTx(r *os.Root, path string) (transaction, error) {
 	return tx, tx.After.validate()
 }
 
-func fsyncDir(r *os.Root, path string) error {
+func fsyncDir(r tree, path string) error {
 	d, err := r.Open(path)
 	if err != nil {
 		return err
@@ -80,7 +80,7 @@ func fsyncDir(r *os.Root, path string) error {
 	defer d.Close()
 	return d.Sync()
 }
-func mkdirPrivate(r *os.Root, path string) error {
+func mkdirPrivate(r tree, path string) error {
 	f, err := r.Lstat(path)
 	if os.IsNotExist(err) {
 		if err := r.Mkdir(path, 0700); err != nil {
@@ -96,7 +96,7 @@ func mkdirPrivate(r *os.Root, path string) error {
 
 // replace installs a fully synced file. New paths use an exclusive link so a
 // concurrent creation cannot be replaced between the precheck and publication.
-func replace(r *os.Root, path string, b []byte, e entry, exclusive bool) error {
+func replace(r tree, path string, b []byte, e entry, exclusive bool) error {
 	dir := filepath.Dir(path)
 	tmp := filepath.Join(dir, ".hlctl-"+revision())
 	if e.Link != "" {
@@ -133,7 +133,7 @@ func replace(r *os.Root, path string, b []byte, e entry, exclusive bool) error {
 	return fsyncDir(r, dir)
 }
 
-func writeJSON(r *os.Root, path string, value any, exclusive bool) error {
+func writeJSON(r tree, path string, value any, exclusive bool) error {
 	b, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -162,7 +162,7 @@ func changed(before, after state) []string {
 	return out
 }
 
-func backup(r *os.Root, before state) error {
+func backup(r tree, before state) error {
 	for path, e := range before.Files {
 		actual, b, err := inspect(r, path, maxImage)
 		if err != nil || actual != e {
@@ -180,7 +180,7 @@ func backup(r *os.Root, before state) error {
 	}
 	return nil
 }
-func restoreData(r *os.Root, e entry) ([]byte, error) {
+func restoreData(r tree, e entry) ([]byte, error) {
 	meta, b, err := inspect(r, objects+"/"+e.SHA256, maxImage)
 	if err != nil || meta.SHA256 != e.SHA256 || meta.Mode != 0600 || meta.UID != uint32(os.Geteuid()) {
 		return nil, errors.New("backup missing or modified")
@@ -188,7 +188,7 @@ func restoreData(r *os.Root, e entry) ([]byte, error) {
 	return b, nil
 }
 
-func ensureDirs(r *os.Root, s state) error {
+func ensureDirs(r tree, s state) error {
 	for _, d := range []string{app, app + "/dist", app + "/dist/assets"} {
 		for p := range s.Files {
 			if strings.HasPrefix(p, d+"/") {
@@ -201,7 +201,7 @@ func ensureDirs(r *os.Root, s state) error {
 	}
 	return nil
 }
-func pruneDirs(r *os.Root, s state) error {
+func pruneDirs(r tree, s state) error {
 	for _, d := range []string{app + "/dist/assets", app + "/dist", app} {
 		wanted := false
 		for p := range s.Files {
@@ -232,7 +232,7 @@ func pruneDirs(r *os.Root, s state) error {
 
 // Resumed recovery tolerates either complete version of each changed path.
 // Any third state (including different owner or mode) stops the transaction.
-func transition(r *os.Root, from, to state, release map[string][]byte, hooks hooks) error {
+func transition(r tree, from, to state, release map[string][]byte, hooks hooks) error {
 	if err := ensureDirs(r, to); err != nil {
 		return err
 	}
@@ -287,14 +287,14 @@ func transition(r *os.Root, from, to state, release map[string][]byte, hooks hoo
 	return validateTree(r, to)
 }
 
-func clearPending(r *os.Root) error {
+func clearPending(r tree) error {
 	if err := r.Remove(pending); err != nil {
 		return err
 	}
 	return fsyncDir(r, ledger)
 }
 
-func recoverTransaction(r *os.Root, s state) error {
+func recoverTransaction(r tree, s state) error {
 	tx, err := readTx(r, pending)
 	if err != nil {
 		return err
@@ -314,7 +314,7 @@ func recoverTransaction(r *os.Root, s state) error {
 	return clearPending(r)
 }
 
-func transact(r *os.Root, tx transaction, release map[string][]byte, hooks hooks) error {
+func transact(r tree, tx transaction, release map[string][]byte, hooks hooks) error {
 	if err := tx.After.validate(); err != nil {
 		return err
 	}
@@ -349,13 +349,16 @@ func transact(r *os.Root, tx transaction, release map[string][]byte, hooks hooks
 
 // Reject even untracked files under the application before removal. No
 // recursive deletes, wildcards, or adoption of unrelated paths.
-func validateTree(r *os.Root, s state) error {
+func validateTree(r tree, s state) error {
 	for p, e := range s.Files {
 		if err := verifyEntry(r, p, e); err != nil {
 			return err
 		}
 	}
 	for _, p := range serviceFiles {
+		if s.Manual {
+			break
+		}
 		if _, ok := s.Files[p]; !ok {
 			if err := verifyEntry(r, p, entry{}); err != nil {
 				return err

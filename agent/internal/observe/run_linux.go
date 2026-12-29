@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"homelab-agent/internal/lifecycle"
+	"homelab-agent/internal/trial"
 )
 
 func pending(dir string) error {
@@ -28,6 +30,9 @@ func (p *Profile) ready() error {
 	m := p.Site.StorageMounts
 	if p.DataDir != m.RouterDataDir {
 		return errors.New("configured data path mismatch")
+	}
+	if _, err := os.Lstat(filepath.Join(m.PrimaryMount, ".homelab-lifecycle", "pending.json")); !os.IsNotExist(err) {
+		return errors.New("unfinished installation or inaccessible lifecycle journal")
 	}
 	if err := pending(p.DataDir); err != nil {
 		return err
@@ -44,9 +49,8 @@ func budget(dir string) error {
 	if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
 		return err
 	}
-	b, e := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
-	if e != nil || len(b) != 0 {
-		return errors.New("cannot join occupied cgroup")
+	if err := lifecycle.CheckIdleGroup(dir); err != nil {
+		return err
 	}
 	for _, setting := range [][2]string{{"memory.max", "536870912"}, {"memory.high", "402653184"}, {"cpu.max", "30000 20000"}, {"cpu.weight", "25"}, {"pids.max", "512"}, {"memory.oom.group", "1"}, {"cgroup.procs", strconv.Itoa(os.Getpid())}} {
 		path := filepath.Join(dir, setting[0])
@@ -68,11 +72,31 @@ func budget(dir string) error {
 	return nil
 }
 func (p *Profile) Serve(ctx context.Context, addr, dist, mihomoURL string) error {
+	return p.ServeTrial(ctx, addr, dist, mihomoURL, 24*time.Hour)
+}
+func (p *Profile) ServeTrial(ctx context.Context, addr, dist, mihomoURL string, duration time.Duration) error {
+	if duration <= 0 || duration > 72*time.Hour {
+		return errors.New("trial duration must be positive and at most 72h")
+	}
 	if addr != "127.0.0.1:4180" || dist != filepath.Join(p.DataDir, "dist") {
 		return errors.New("expected loopback:4180 and configured dist")
 	}
+	volume, err := os.Open(p.Site.StorageMounts.PrimaryMount)
+	if err != nil {
+		return err
+	}
+	defer volume.Close()
+	if unix.Flock(int(volume.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return errors.New("volume transaction in progress")
+	}
 	if e := p.ready(); e != nil {
 		return e
+	}
+	if !p.unchanged() {
+		return errors.New("configuration changed before startup")
+	}
+	if err = lifecycle.CheckLaunch(p.Site.StorageMounts.PrimaryMount, p.DataDir, p.Site.StorageMounts.PrimaryBlock); err != nil {
+		return err
 	}
 	raw, err := privateFile(p.DataDir, "auth.json")
 	if err != nil {
@@ -86,6 +110,9 @@ func (p *Profile) Serve(ctx context.Context, addr, dist, mihomoURL string) error
 		return err
 	}
 	if err = budget("/sys/fs/cgroup/homelab-observe"); err != nil {
+		return err
+	}
+	if err = trial.Check(p.DataDir); err != nil {
 		return err
 	}
 	static, err := staticRoot(dist)
@@ -120,8 +147,20 @@ func (p *Profile) Serve(ctx context.Context, addr, dist, mihomoURL string) error
 		}()
 		done <- srv.Serve(listener)
 	}()
+	watched := make(chan error, 1)
+	go func() {
+		defer func() {
+			if recover() != nil {
+				watched <- errors.New("resource monitoring failed")
+				cancel()
+			}
+		}()
+		watched <- trial.Watch(serverCtx, p.DataDir, true, duration, os.Stdout)
+		cancel()
+	}()
 	err = engine.run(serverCtx, rd.fetch)
 	cancel()
+	err = errors.Join(err, <-watched)
 	shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	if srv.Shutdown(shutdown) != nil {

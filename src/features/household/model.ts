@@ -34,6 +34,7 @@ export type Reading = {
   view: View
   time: number
   paused: boolean
+  probeEnabled?: boolean
   sources: Source[]
   links: Record<string, string>
   wan: Rates & {

@@ -16,7 +16,9 @@ globalThis.window ??= globalThis;
 const element = () => ({ setAttribute() {}, toggleAttribute() {}, append() {} });
 globalThis.document ??= { querySelector: () => null, createElement: element, body: element() };
 
-const privatePaths = ["auth/logout", "household", "household/preferences", "household/preview", "household/export", "household/stream"];
+const privatePaths = ["auth/logout", "household", "household/preferences", "household/preview", "household/export", "household/stream",
+  "household/probe", "household/probe/start", "household/probe/status", "household/probe/run",
+  "household/probe/upload", "household/probe/download", "household/probe/cancel"];
 
 test("the public demo refuses all household routes including reads and exports", async () => {
   for (const path of privatePaths) {

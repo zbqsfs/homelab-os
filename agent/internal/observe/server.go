@@ -20,6 +20,7 @@ import (
 const api = "/api/v1/household"
 
 type server struct {
+	probes   probeManager
 	now      func() time.Time
 	e        *engine
 	static   fs.FS
@@ -28,7 +29,7 @@ type server struct {
 }
 
 func handler(e *engine, static fs.FS) *server {
-	return &server{time.Now, e, static, auth.NewManager(e.profile.DataDir), make(chan struct{}, 4)}
+	return &server{now: time.Now, e: e, static: static, login: auth.NewManager(e.profile.DataDir), sessions: make(chan struct{}, 4)}
 }
 func (s *server) authorizedHop(r *http.Request) bool {
 	p := s.e.profile
@@ -69,6 +70,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	if r.Context().Err() != nil {
+		reject(w, 503)
+		return
+	}
 	if !s.authorizedHop(r) {
 		reject(w, 403)
 		return
@@ -89,11 +94,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" {
-		if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/json" {
+		ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		upload := p == probePath+"/upload"
+		if err != nil || upload && ct != "application/octet-stream" || !upload && ct != "application/json" {
 			reject(w, 415)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		limit := int64(4096)
+		if upload {
+			limit = probeBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
 	deps := auth.Deps{}
 	switch p {
@@ -118,12 +129,26 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(w, 503)
 			return
 		}
+		if r.Method == "POST" && s.login.Evaluate(r, deps).Method == "cookie" {
+			s.probes.stop()
+		}
 		s.login.HandleLogout(w, r, deps)
 		return
 	}
 	dec := s.login.Evaluate(r, deps)
 	if !dec.Authenticated || !dec.AuthEnabled || dec.Method != "cookie" {
 		reject(w, 401)
+		return
+	}
+	if p == probePath || strings.HasPrefix(p, probePath+"/") {
+		s.e.mu.Lock()
+		failed, ready := s.e.storageError, s.e.hist.ready
+		s.e.mu.Unlock()
+		if failed || ready() != nil {
+			reject(w, 503)
+			return
+		}
+		s.probe(w, r)
 		return
 	}
 	if r.Method == "GET" && p == api+"/stream" {
@@ -173,9 +198,13 @@ func (s *server) serveData(w http.ResponseWriter, r *http.Request) {
 		var response any
 		switch route {
 		case "GET " + api:
-			response = e.snapshot(now)
+			snapshot := e.snapshot(now)
+			if e.profile.Mode == "probe" {
+				snapshot["probeEnabled"] = len(s.probeChoices(r)) > 0
+			}
+			response = snapshot
 		case "GET /api/v1/health":
-			response = map[string]any{"mode": "observe", "paused": e.hist.paused, "ok": !e.storageError, "sampledAt": e.meter.live.Time}
+			response = map[string]any{"mode": e.profile.Mode, "paused": e.hist.paused, "ok": !e.storageError, "sampledAt": e.meter.live.Time}
 		case "GET " + api + "/export":
 			// Do not export identifiers, destinations, labels, or the event stream.
 			states := map[string]string{}

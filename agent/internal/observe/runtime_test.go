@@ -160,3 +160,17 @@ func TestResourceSample(t *testing.T) {
 		t.Logf("%s, elapsed %.2fs, CPU %.3fs, RSS %s to %s, DB+WAL+SHM %d to %d B, JSON %d B", mode, time.Since(begin).Seconds(), cpu()-c, rss, resident(), db, dataSize(e.profile.DataDir), size)
 	}
 }
+
+func TestTrialPrerequisitesLost(t *testing.T) {
+	e := fixture(t)
+	a, err := auth.BuildConfig("SyntheticOnly!89", nil)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(e.profile.DataDir, "auth.json"), encoded(t, a), 0600))
+	e.hist.ready = func() error { return os.ErrPermission }
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	err = e.run(ctx, func(context.Context, string, Source) (json.RawMessage, error) { return nil, denied })
+	if err == nil || !e.storageError || ctx.Err() != nil {
+		t.Fatal("did not stop on missing volume", err)
+	}
+}
