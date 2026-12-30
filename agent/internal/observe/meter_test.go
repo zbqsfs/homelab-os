@@ -285,7 +285,6 @@ func TestCommonWindow(t *testing.T) {
 		m.proxy(at, cfg, v.Proxy)
 		l := ledger{Totals: map[string]pair{d.MAC + "@" + d.Addresses[0]: {i * 760, i * 1520}},
 			Active: flowCounts(t.Context(), strings.NewReader("tcp src=192.0.2.5 dst=198.51.100.3 src=198.51.100.3\n"))}
-		m.reconcile(v)
 		m.devices(at, cfg, l, v)
 		if i == 1 && (len(windows) != 1 || windows[0].Upload != 1000 || windows[0].Download != 2000) {
 			t.Fatal("WAN double counting", windows)

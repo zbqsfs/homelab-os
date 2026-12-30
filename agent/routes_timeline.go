@@ -63,10 +63,10 @@ func cutTimelinePage(entries []timelineEntry, limit int, olderCut, unreadTo int6
 type timelineRoutes struct{ a *Agent }
 
 func (h timelineRoutes) register(mux *http.ServeMux) {
-	mux.HandleFunc("/api/v1/timeline", h.serve)
+	mux.HandleFunc("/api/v1/timeline", h.serveTimeline)
 }
 
-func (h timelineRoutes) serve(w http.ResponseWriter, r *http.Request) {
+func (h timelineRoutes) serveTimeline(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return

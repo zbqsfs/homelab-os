@@ -41,6 +41,9 @@ type Device struct {
 }
 
 type AddressRecord struct {
+	present    bool
+	published  bool
+	ambiguous  bool
 	IP         string   `json:"ip"`
 	Plan       string   `json:"plan,omitempty"`
 	Label      string   `json:"label,omitempty"`
@@ -156,13 +159,14 @@ type Group struct {
 	DelayMS  *int     `json:"delayMs,omitempty"`
 }
 type Connection struct {
-	ID       string   `json:"id"`
-	SourceIP string   `json:"sourceIp,omitempty"`
-	Network  string   `json:"network,omitempty"`
-	Chain    []string `json:"chain"`
-	Upload   uint64   `json:"upload"`
-	Download uint64   `json:"download"`
-	Kind     string   `json:"kind"`
-	DeviceID string   `json:"deviceId,omitempty"`
-	start    int64
+	ID         string   `json:"id"`
+	SourceIP   string   `json:"sourceIp,omitempty"`
+	Network    string   `json:"network,omitempty"`
+	Chain      []string `json:"chain"`
+	Upload     uint64   `json:"upload"`
+	Download   uint64   `json:"download"`
+	Kind       string   `json:"kind"`
+	DeviceID   string   `json:"deviceId,omitempty"`
+	OwnerBasis string   `json:"ownerBasis,omitempty"`
+	start      int64
 }

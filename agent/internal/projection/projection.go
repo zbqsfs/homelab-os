@@ -60,7 +60,7 @@ type metadata struct {
 
 func SampleTime(name string, data json.RawMessage) (time.Time, bool) {
 	switch name {
-	case "ips", "ac", "nav", "status", "pve", "nas", "ha":
+	case "ips", "ac", "nav", "status", "pve", "nas", "ha", "mihomo":
 		var meta metadata
 		if json.Unmarshal(data, &meta) == nil && meta.Updated > 0 {
 			return time.UnixMilli(int64(meta.Updated)), true
@@ -202,7 +202,7 @@ func BuildWithHosts(inputs map[string]json.RawMessage, now time.Time, hosts []st
 	s.devices(&v, now)
 	s.infrastructure(&v)
 	s.services(&v, hosts)
-	s.connections(&v)
+	s.connections(&v, now.UnixMilli())
 	v.mergeGraph(s.site)
 	return v, errors.Join(errs...)
 }

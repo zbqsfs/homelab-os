@@ -282,10 +282,55 @@ func TestLifecycleT09(t *testing.T) {
 	}
 }
 
+func TestHouseholdLayout(t *testing.T) {
+	const device = "/dev/disk/by-uuid/12345678-1234-abcd-ABCD-123456789012"
+	mount := t.TempDir()
+	apps := filepath.Join(mount, "apps")
+	check := func() error { return checkHouseholdLayout(mount, device) }
+	if check() == nil {
+		t.Fatal("accepted missing apps directory")
+	}
+	must(t, os.Mkdir(apps, 0700))
+	must(t, check())
+	for _, invalid := range []string{"", "/dev/vdb", "/dev/disk/by-uuid/REPLACE-WITH-VERIFIED-ID", device + "/..", device[:len(device)-1]} {
+		if checkHouseholdLayout(mount, invalid) == nil {
+			t.Fatal("accepted unreviewed device path")
+		}
+	}
+	must(t, os.Chmod(mount, 0720))
+	if check() == nil {
+		t.Fatal("accepted group-writable mount")
+	}
+	must(t, os.Chmod(mount, 0700))
+	must(t, os.Chmod(apps, 0750))
+	if check() == nil {
+		t.Fatal("accepted non-private apps")
+	}
+	must(t, os.Remove(apps))
+	must(t, os.Symlink(t.TempDir(), apps))
+	if check() == nil {
+		t.Fatal("accepted symlinked apps")
+	}
+}
+
+func TestTrialReserve(t *testing.T) {
+	must(t, checkTrialReserve(20, 100))
+	must(t, checkTrialReserve(21, 101))
+	if checkTrialReserve(0, 0) == nil || checkTrialReserve(101, 100) == nil ||
+		checkTrialReserve(20, 101) == nil || checkTrialReserve(19, 100) == nil {
+		t.Fatal("accepted invalid or insufficient free space")
+	}
+}
+
 func TestMountIdentityAndPermissions(t *testing.T) {
 	valid := "8 6 254:5 / /mnt/hl-data rw,relatime - ext4 /dev/disk rw"
 	check := func(lines string) error { return checkMount(lines, "/"+volume, "/"+app, "254:5") }
 	must(t, check(valid))
+	for _, fsType := range []string{"xfs", "btrfs"} {
+		if check(strings.Replace(valid, "ext4", fsType, 1)) == nil {
+			t.Fatal("accepted non-ext4 household volume")
+		}
+	}
 	for _, s := range []string{"", valid + "\n" + valid, valid + "\n9 8 0:23 / /mnt/hl-data/apps rw - tmpfs none rw", valid + "\n9 8 0:23 / /mnt/hl-data/apps/hl-home/dist rw - tmpfs none rw", strings.ReplaceAll(valid, "254:5", "254:4"), strings.ReplaceAll(valid, "rw", "ro"), strings.ReplaceAll(valid, "relatime", "noexec")} {
 		if check(s) == nil {
 			t.Fatal("accepted unsuitable mount", s)

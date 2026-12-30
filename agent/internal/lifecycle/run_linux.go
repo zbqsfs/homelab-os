@@ -24,6 +24,7 @@ type Options struct {
 }
 
 type hooks struct {
+	afterBackup  func() error
 	afterFile    func(string) error
 	beforeVerify func() error
 	// A release loader is injectable only by in-package fault tests.
@@ -65,7 +66,7 @@ func openImage(path string) (*os.Root, *os.File, error) {
 	return r, lock, nil
 }
 
-func checkDB(path string) error {
+func checkDB(path string, changingRelease bool) error {
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -86,6 +87,9 @@ func checkDB(path string) error {
 			return errors.New("failed to close history read")
 		}
 	}
+	if changingRelease {
+		return checkReleaseSchema(db)
+	}
 	return nil
 }
 
@@ -100,15 +104,26 @@ func checkHistory(r tree, s *state, report *Report, op string, o Options) error 
 	if err != nil || e.Mode != 0600 || e.UID != uint32(os.Geteuid()) || len(b) < 100 || string(b[:16]) != "SQLite format 3\x00" {
 		return errors.New("history missing, not private or unsupported")
 	}
-	if err := checkDB(filepath.Join(r.Name(), history)); err != nil {
+	changingRelease := s.Manual && (op == "upgrade" || op == "rollback" || op == "install")
+	if err := checkDB(filepath.Join(r.Name(), history), changingRelease); err != nil {
 		return err
 	}
 	report.HistoryHash = e.SHA256
-	if e != s.Files[history] && !slices.Contains([]string{"audit", "verify", "plan", "preflight"}, op) && o.HistorySHA256 != e.SHA256 {
+	// Manual transactions bind the current checkpoint into the reviewed plan.
+	// The separate offline image driver instead requires a history digest.
+	if !s.Manual && e != s.Files[history] && !slices.Contains([]string{"audit", "verify", "plan", "preflight"}, op) && o.HistorySHA256 != e.SHA256 {
 		return errors.New("changed history: inspect with audit and acknowledge -history-sha256")
 	}
 	s.Files[history] = e
 	return nil
+}
+
+func dropPreviousAssets(next *state) {
+	for p := range next.Files {
+		if strings.HasPrefix(p, app+"/dist/") {
+			delete(next.Files, p)
+		}
+	}
 }
 
 func prepare(r tree, before state, op string, o Options, device string, h hooks) (state, map[string][]byte, error) {
@@ -141,11 +156,7 @@ func prepare(r tree, before state, op string, o Options, device string, h hooks)
 		} else if o.Config != "" {
 			return fail(errors.New("existing installation retains its own profile"))
 		}
-		for p := range next.Files {
-			if strings.HasPrefix(p, app+"/dist/") {
-				delete(next.Files, p)
-			}
-		}
+		dropPreviousAssets(&next)
 		maps.Copy(files, release)
 		if !next.Manual {
 			files[initFile] = []byte(strings.Replace(initTemplate, "@OBSERVER_SHA256@", sum(release[binary]), 1))
@@ -178,20 +189,45 @@ func prepare(r tree, before state, op string, o Options, device string, h hooks)
 		if err := loadPrivate(o, device, &next, files); err != nil {
 			return fail(err)
 		}
+		if before.Manual && before.AuthBase != next.AuthBase {
+			if err := checkAuthRotation(r, before, next, files[app+"/auth.json"]); err != nil {
+				return fail(err)
+			}
+		}
 	case "rollback":
 		if !validID(before.Rollback) {
 			return fail(errors.New("no available prior upgrade"))
 		}
 		tx, err := readTx(r, ledger+"/"+before.Rollback+".json")
-		if err == nil {
+		if err != nil {
+			return fail(err)
+		}
+		if before.Manual {
+			if err := checkTrialRollback(r, tx, before); err != nil {
+				return fail(err)
+			}
+			// Restore only release-owned files. Keep every byte of the current
+			// validated checkpoint, login state and private site configuration.
+			next.Files = maps.Clone(before.Files)
+			for p := range next.Files {
+				if releasePath(p) {
+					delete(next.Files, p)
+				}
+			}
+			for p, e := range tx.Before.Files {
+				if releasePath(p) {
+					next.Files[p] = e
+				}
+			}
+		} else {
 			// Keep all subsequent session revocations across a binary rollback.
 			tx.Before.Files[app+"/auth.json"] = before.Files[app+"/auth.json"]
 			tx.After.Files[app+"/auth.json"] = before.Files[app+"/auth.json"]
+			if tx.Operation != "upgrade" || tx.After.Revision != before.Revision || !maps.Equal(tx.After.Files, before.Files) {
+				return fail(errors.New("release, configuration or database changed since upgrade; manual review required"))
+			}
+			next.Files = tx.Before.Files
 		}
-		if err != nil || tx.Operation != "upgrade" || tx.After.Revision != before.Revision || !maps.Equal(tx.After.Files, before.Files) {
-			return fail(errors.New("release, configuration or database changed since upgrade; manual review required"))
-		}
-		next.Files = tx.Before.Files
 		next.Phase = tx.Before.Phase
 		next.Release = tx.Before.Release
 		for p, e := range next.Files {

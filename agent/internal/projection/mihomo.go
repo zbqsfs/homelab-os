@@ -166,18 +166,18 @@ func (s *sources) classify(chain []string) string {
 	return "unknown"
 }
 
-func (s *sources) connections(v *View) {
+func (s *sources) connections(v *View, nowMS int64) {
 	type owner struct {
 		id    string
 		since int64
 	}
 	owners := map[string]owner{}
 	for _, d := range v.Devices {
-		if d.Conflict || d.Status != "online" {
+		if d.Conflict || d.Status != "online" || d.LastSeen > nowMS {
 			continue
 		}
 		for _, a := range d.AddressHistory {
-			if a.Historical || a.Since == 0 || a.Conflict || a.LeaseUntil > 0 && a.LeaseUntil < d.LastSeen {
+			if !a.eligible(nowMS) || a.Since == 0 || a.Since > int64(s.ips.Updated) || int64(s.ips.Updated) > nowMS {
 				continue
 			}
 			owners[a.IP] = owner{d.ID, a.Since}
@@ -188,8 +188,8 @@ func (s *sources) connections(v *View) {
 		c.Kind = s.classify(c.Chain)
 		// Avoid assigning an old flow after lease reuse. Both timestamps and a
 		// fresh positive identity are mandatory; an IP alone is insufficient.
-		if o := owners[c.SourceIP]; o.id != "" && c.start >= o.since {
-			c.DeviceID = o.id
+		if o := owners[c.SourceIP]; o.id != "" && c.start >= o.since && c.start <= nowMS {
+			c.DeviceID, c.OwnerBasis = o.id, "since"
 		}
 	}
 }

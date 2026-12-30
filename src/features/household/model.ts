@@ -27,8 +27,12 @@ export type View = {
 }
 
 export type Rates = { upload?: number; download?: number; proxyUpload?: number; proxyDownload?: number }
+export type DeviceTraffic = Rates & {
+  id: string; flows?: number; windowMs?: number; uploadBytes?: number; downloadBytes?: number
+  measuredUpload?: number; measuredDownload?: number; measuredMs?: number
+}
 export type Source = {
-  id: string; status: string; sampledAt?: number; receivedAt?: number; expiresAt?: number; reason?: string
+  id: string; status: string; mode?: "local" | "signed" | "https" | "controller"; sampledAt?: number; receivedAt?: number; expiresAt?: number; reason?: string
 }
 export type Reading = {
   view: View
@@ -43,7 +47,7 @@ export type Reading = {
   }
   samples: (Rates & { time: number })[]
   hours: { time: number; upload: number; download: number }[]
-  traffic: (Rates & { id: string; flows?: number })[]
+  traffic: DeviceTraffic[]
   events: { time: number; id: string; kind: string; before?: string; after?: string }[]
   protected: string[]
   retentionDays: number

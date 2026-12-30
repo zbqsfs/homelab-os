@@ -1,55 +1,61 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { tr } from "../../i18n";
 import { DeviceIcon } from "../../components/DeviceIcon";
-import { IconHistory, IconHome, IconShieldCheck } from "../../components/v5/KubaiIcons";
+import { IconChevronDown, IconHistory, IconHome, IconShieldCheck } from "../../components/v5/KubaiIcons";
 import { CapsuleSeg, SignalBars } from "../../components/v5/UniFiPrimitives";
-import { fmtUptimeZh } from "../../lib/format";
+import { fmtBytes } from "../../lib/format";
 import { HostList } from "./Infrastructure";
 import { Accounting, Gateway, Traffic } from "./Traffic";
-import { clientPaths, matching, type Device, type Rates } from "./model";
-import { Empty, More, NodeImage, Pair, Panel, Provenance, Query, State, label, mbps, stamp, unit, useHome } from "./ui";
+import { clientPaths, type Device, type Rates } from "./model";
+import { Empty, More, NodeImage, Pair, Panel, Provenance, Query, State, Summary, label, mbps, spanTime, stamp, unit, useHome } from "./ui";
 
-function DeviceRow({ device: d, rates, preview, signal }: {
-  device: Device; rates?: Rates; preview?: boolean; signal?: boolean;
+import { classifyWifiRssi, isWeakWifiRssi, WIFI_GOOD_DBM } from "../../lib/signalTone";
+import { available, deviceMatches, rankDevices, wirelessRows, type DeviceSort, type Metric } from "./insights";
+
+function DeviceRow({ device: d, rates, preview, signal, basis = "rate", flows }: {
+  device: Device; rates?: Rates & { ms?: number }; basis?: Metric; flows?: number; preview?: boolean; signal?: boolean;
 }) {
   const { open, data } = useHome();
-  const paths = preview ? clientPaths(data.view, d.id).map(label) : [];
+  const paths = preview && available(data,"connections") ? clientPaths(data.view, d.id).map(label) : [];
   return <button className={"hh-line hh-device" + (preview ? " hh-quick" : "")} onClick={() => open(d.id)}>
     <span className="hh-object">
       <DeviceIcon name={d.name} mac={d.mac} size={30}/>
       <span><strong>{d.name || d.mac || d.id}
         {data.protected.includes(d.id) && <IconShieldCheck size={14} aria-label={tr("已保护")}/>}</strong>
         <small>{d.addresses?.join(", ") || d.mac || "—"}</small>
-        {preview && (d.ap || d.rssi != null) && <small className="hh-signal">{d.ap}
-          {d.rssi != null && <><SignalBars dbm={d.rssi}/>{unit(d.rssi," dBm")}</>}</small>}
+        {preview && (d.ap || !!d.rssi) && <small className="hh-signal">{d.ap}
+          {!!d.rssi && <><SignalBars dbm={d.rssi}/>{unit(d.rssi," dBm")}</>}</small>}
         {preview && <small>{tr("实际出口")} · {paths.join(" / ") || tr("未知")}</small>}</span>
     </span>
     {!preview && <><span>{d.ap || "—"}<small>{d.band}</small></span>
-      <span><SignalBars dbm={d.rssi}/>{unit(d.rssi, " dBm")}<small>{d.ssid}</small></span></>}
+      <span><SignalBars dbm={d.rssi}/>{unit(d.rssi || undefined, " dBm")}<small>{d.ssid}</small></span></>}
     {!preview && <State value={d.status}/>}
-    {signal ? <span>{d.connectedSeconds === 0 ? "0 s" : fmtUptimeZh(d.connectedSeconds)}</span>
-      : <Pair up={mbps(rates?.upload)} down={mbps(rates?.download)}/>}
+    {signal ? <span>{d.connectedSeconds == null ? "—" : spanTime(d.connectedSeconds * 1000)}</span>
+      : <span className="hh-amount">{basis === "rate"
+        ? <Pair up={mbps(rates?.upload)} down={mbps(rates?.download)}/>
+        : <Pair up={rates?.upload} down={rates?.download} value={fmtBytes}/>}
+        {!preview && <small>{[rates?.ms && spanTime(rates.ms), flows != null && tr("{0} 条连接",flows)].filter(Boolean).join(" / ")}</small>}
+      </span>}
   </button>;
 }
 
-function Recent({ query = "", filter = "all", order = "download", preview = false }: {
-  query?: string; filter?: string; order?: "upload" | "download"; preview?: boolean;
+function Recent({ query = "", filter = "all", order = "download", preview = false, basis = "rate", ascending = false }: {
+  query?: string; filter?: string; order?: DeviceSort; preview?: boolean; basis?: Metric; ascending?: boolean;
 }) {
   const { data } = useHome();
-  const rates = useMemo(() => new Map(data.traffic.map((t) => [t.id, t])), [data.traffic]);
-  const score = (d: Device) => rates.get(d.id)?.[order] ?? -1;
-  const rows = data.view.devices.filter((d) => {
-    if (preview) {
-      const r = rates.get(d.id);
-      return !!r && Math.max(r.upload ?? -1, r.download ?? -1) > 0;
-    }
-    return (filter === "all" || (filter === "fixed" ? d.fixed : filter === "wireless" ? d.ap : d.status === filter))
-      && matching(query,d.name,d.mac,d.ap,d.plan,...(d.addresses ?? []),...(d.groups ?? []));
-  }).sort((a, b) => score(b) - score(a));
+  const devices = data.view.devices.filter((d) => deviceMatches(d,query) &&
+    (filter === "all" || (filter === "fixed" ? d.fixed : filter === "wireless" ? d.ap || d.apId : d.status === filter)));
+  const ranked = rankDevices(devices, available(data,"devices") ? data.traffic : [], basis, order, ascending);
+  const rows = preview ? ranked.filter((r) => (r.score ?? 0) > 0).slice(0,5) : ranked;
   if (!rows.length) return <Empty>{preview ? tr("暂无可归属的活动流量") :
     data.view.devices.length ? tr("没有匹配项") : tr("需要地址图或无线关联快照")}</Empty>;
-  return <>{rows.slice(0, preview ? 5 : undefined).map((d) =>
-    <DeviceRow key={d.id} device={d} rates={rates.get(d.id)} preview={preview}/>)}</>;
+  return <>{!preview && <Summary items={[
+    [tr("匹配终端"),rows.length], [tr("在线"),rows.filter((r) => r.device.status === "online").length],
+    [tr("身份冲突"),rows.filter((r) => r.device.conflict || r.device.status === "conflict").length],
+    [tr("流量已测"),available(data,"devices") ? rows.filter((r) => r.value.upload != null && r.value.download != null).length : undefined],
+  ]}/>}
+  {rows.map(({device, value, flows}) =>
+    <DeviceRow key={device.id} device={device} rates={value} preview={preview} basis={basis} flows={flows}/>)}</>;
 }
 
 function RadioSummary() {
@@ -93,29 +99,60 @@ export function Overview() {
   </>;
 }
 
+const bases = [
+  {id:"rate",label:tr("平均速率")},{id:"window",label:tr("窗口流量")},{id:"measured",label:tr("今日已测")},
+] as const;
+const directions = [
+  {id:"total",label:tr("收发合计")},{id:"upload",label:tr("上传")},{id:"download",label:tr("下载")},{id:"flows",label:tr("连接数")},
+] as const;
+
 export function Devices() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [order, setOrder] = useState<"upload"|"download">("download");
+  const [order, setOrder] = useState<DeviceSort>("total");
+  const [basis, setBasis] = useState<Metric>("rate");
+  const [ascending, setAscending] = useState(false);
   return <>
     <Panel title={tr("网络终端")} tools={<Query value={query} setValue={setQuery}/>}>
       <div className="hh-toolbar">
         <CapsuleSeg options={[{id:"all",label:tr("全部")},{id:"online",label:tr("在线")},
           {id:"wireless",label:"Wi-Fi"},{id:"fixed",label:tr("固定")},{id:"conflict",label:tr("冲突")}]}
           value={filter} onChange={setFilter}/>
-        <CapsuleSeg options={[{id:"upload",label:tr("上传优先")},{id:"download",label:tr("下载优先")}]}
-          value={order} onChange={setOrder}/>
+        <CapsuleSeg<Metric> options={bases} value={basis} onChange={setBasis} ariaLabel={tr("流量指标")}/>
       </div>
-      <Recent query={query} filter={filter} order={order}/>
+      <details className="hh-sort">
+        <summary>{tr("流量排行")}<span>{directions.find((o) => o.id === order)?.label} {ascending ? tr("升序") : tr("降序")}</span>
+          <IconChevronDown size={16}/></summary>
+        <div className="hh-toolbar">
+          <CapsuleSeg<DeviceSort> value={order} onChange={setOrder} options={directions} ariaLabel={tr("排行依据")}/>
+          <button className="u5-btn u5-btn-secondary" onClick={() => setAscending(!ascending)}>
+            {ascending ? tr("切换到降序") : tr("切换到升序")}
+          </button>
+        </div>
+      </details>
+      {basis === "measured" && <div className="hh-track">{tr("仅统计今日启动后当前设备绑定的连续采样，时长见每行。")}</div>}
+      <Recent query={query} filter={filter} order={order} basis={basis} ascending={ascending}/>
     </Panel>
     <Provenance ids={["ips","ac","devices"]} links={["router","homeport","ac"]}/>
   </>;
 }
 
 export function Wifi() {
-  const { data: { view }, open } = useHome();
-  const [selected, setSelected] = useState("");
-  const rows = view.devices.filter((d) => (d.ap || d.apId) && (!selected || d.apId === selected));
+  const { data, open } = useHome();
+  const { view } = data;
+  const [target, setSelected] = useState("");
+  const [query, setQuery] = useState("");
+  const [frequency, setBand] = useState("");
+  const [weak, setWeak] = useState(false);
+  const selected = view.aps.some((a) => a.id === target) ? target : "";
+  const valid = available(data,"ac");
+  const devices = valid ? view.devices : [];
+  const bands = Array.from(new Set(wirelessRows(devices,selected,"","",false).flatMap((d) => d.band ? [d.band] : []))).sort();
+  const band = bands.includes(frequency) ? frequency : "";
+  const matches = wirelessRows(devices,selected,query,band,false);
+  const measured = matches.filter((d) => classifyWifiRssi(d.rssi) !== "unknown");
+  const poor = measured.filter((d) => isWeakWifiRssi(d.rssi));
+  const rows = weak ? poor : matches;
   return <>
     <div className="hh-cards">{view.aps.map((a) => <Panel key={a.id}
       title={<button className="hh-object" onClick={() => open(a.id)}><NodeImage node={{...a,kind:"ap"}}/>{a.name}</button>}
@@ -135,9 +172,16 @@ export function Wifi() {
     <Panel title={tr("无线关联")} tools={selected
       ? <button className="u5-btn u5-btn-secondary" onClick={() => setSelected("")}>{tr("全部")}</button>
       : <More to="rooms">{tr("房间")}</More>}>
+      <div className="hh-toolbar">
+        <Query value={query} setValue={setQuery}/>
+        {!!bands.length && <CapsuleSeg options={[{id:"",label:tr("所有频段")},...bands.map((id) => ({id,label:id}))]}
+          value={band} onChange={setBand} ariaLabel={tr("频段")}/>}
+        <button className="u5-btn u5-btn-secondary" aria-pressed={weak} onClick={() => setWeak(!weak)}>{tr("仅弱信号")}</button>
+      </div>
+      <Summary items={[[tr("匹配终端"),valid ? matches.length : undefined],[tr("有信号记录"),valid ? measured.length : undefined],
+        [tr("低于 {0} dBm",WIFI_GOOD_DBM),measured.length ? poor.length : undefined]]}/>
       {rows.map((d) => <DeviceRow key={d.id} device={d} signal/>)}
-      {!rows.length && <Empty>{tr("暂无无线关联")}</Empty>}
-      <p>{tr("RSSI 为接入点收到的信号强度。")}</p>
+      {!rows.length && <Empty>{valid ? tr("没有匹配项") : tr("暂无无线关联")}</Empty>}
     </Panel>
     <Provenance ids={["ac","ips"]} links={["ac","homeport"]}/>
   </>;

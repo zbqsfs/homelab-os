@@ -37,7 +37,8 @@
 
 - `pve/nas.hosts[]` 作为根，`vms[].hostId` 指向同一来源中的宿主。接口可用 `vmId` 和 `bridgeId` 双重表达承载与二层连接。`speedMbps` 只填实测协商值。卷摘要按 `kind` 区分物理盘、池、卷和虚拟盘，分别展示，不跨层加总。
 - NAS 容器通过 `id/hostId/project/service` 明确归属，回退项显式设置 `standby`。仅 `network=macvlan` 可带独立 LAN 地址。额外给出完整 MAC、运行态与 `networkConnected:true` 才可作为独立在线端点。端口字段只接受已发布的端口数字及可选的 `/tcp` 或 `/udp`。
-- `nav.services[].id` 只与 `status.services[].id` 关联。`hostId` 为带命名空间的宿主或 VM ID，`containerIds` 对应 NAS 侧声明，缺少关联时不按服务名或 URL 推断。`visible:false` 或已停用项跳过。`display_only` 只显示状态。可点入口要求显式可见、HTTPS、`serviceHosts` 精确批准域名和端口、无用户信息、查询参数或片段，路径只允许首页、`/ui`、`/ui/`、`/nav`。
+- `nav.services[].id` 只与 `status.services[].id` 关联。`hostId` 为带命名空间的宿主或 VM ID，`containerIds` 对应 NAS 侧声明，缺少关联时不按服务名或 URL 推断。`visible:false` 或已停用项跳过。目录或巡检项声明 `display_only` 时只显示状态。可点入口要求显式可见、HTTPS、`serviceHosts` 精确批准域名和端口、无用户信息、查询参数或片段，路径只允许首页、`/ui`、`/ui/`、`/nav`。
+- Homeport 兼容字段按非空顺序选取。服务分组用 `group` 或 `category` 匹配 `groups[].id`，标题用 `name` 或 `title`。入口用 `url` 或 `url_lan`。先选字段再校验入口，显式填写的不合规 URL 不能借备用字段放行。采集器不会访问这些链接。
 - `ha.rooms[].id` 对应 HA 的稳定 `area_id`。上游只投影获准的实体，按稳定实体 ID 和区域 ID 产生 `presence/lux/status/updatedAt`，缺数据时使用 `unknown/unavailable/no_update`。仅 `available` 时展示读数，实测 false 和零保留。`bluetooth[].id` 使用注册表设备 ID，`source` 表示上报方，`roomId` 指向区域。站点 `roomPresence` 仅按区域 ID 完整匹配，映射冲突保留源 ID。不会从房间或蓝牙生成 LAN 客户端。
 - 静态图由 `topology.nodes/edges`、`switches` 和 `apNodes` 构成。动态节点命名空间有 `pve:`、`vm:`、`nas:`、`vmm:`、`ac:`、`ap:`、`container:`、`service:`、`device:`。同 ID 以实测优先，手填只作为声明。交换与管理共用一台控制器时在交换机条目使用相同的 `ac:<id>`。每个节点只声明一次。静态自环、缺失父节点及重复 ID 均被拒绝。
 

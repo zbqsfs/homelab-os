@@ -1,0 +1,54 @@
+#!/bin/sh /etc/rc.common
+# Supervise one installed observer. No mounting, controller changes or retries.
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+    local mount=/mnt/hl-data
+    local app="$mount/apps/hl-home"
+    local bin="$app/homelab-observe"
+    local ledger="$mount/.homelab-lifecycle"
+    local uuid='@OBSERVER_UUID@'
+    local expected='@OBSERVER_SHA256@'
+    local dev identity item
+
+    dev="$(readlink -f "/dev/disk/by-uuid/$uuid")" || return 1
+    [ -b "$dev" ] || return 1
+    identity="$(cat "/sys/class/block/${dev##*/}/dev")" || return 1
+    [ -n "$identity" ] || return 1
+    awk -v id="$identity" -v m="$mount" '
+        $5 == m {
+            n++
+            if ($3 != id || $4 != "/" || $0 !~ / - ext4 / ||
+                $6 !~ /^rw(,|$)/ || $6 ~ /(^|,)noexec(,|$)/) bad=1
+        }
+        ($5 == "/" || $5 == "/overlay") && $3 == id {bad=1}
+        $5 == m "/apps" || $5 == m "/apps/hl-home" || index($5, m "/apps/hl-home/") == 1 {bad=1}
+        $5 == m "/.homelab-lifecycle" || index($5, m "/.homelab-lifecycle/") == 1 {bad=1}
+        END {exit !(n == 1 && !bad)}
+    ' /proc/self/mountinfo || return 1
+    [ "$(readlink -f "$mount")" = "$mount" ] || return 1
+    case "$(stat -c '%u:%a' "$mount")" in
+        0:7[0145][0145]) ;;
+        *) return 1 ;;
+    esac
+    for item in "$mount/apps" "$app" "$ledger"; do
+        [ -d "$item" ] && [ ! -L "$item" ] && [ "$(stat -c '%u:%a' "$item")" = 0:700 ] || return 1
+    done
+    for item in "$ledger/pending.json" "$mount/.homelab-cleanup.json"; do
+        [ ! -e "$item" ] && [ ! -L "$item" ] || return 1
+    done
+    [ -f "$ledger/boot-registration.json" ] && [ ! -L "$ledger/boot-registration.json" ] || return 1
+    [ -f "$bin" ] && [ ! -L "$bin" ] && [ -x "$bin" ] || return 1
+    [ "$(stat -c '%u:%a' "$bin")" = 0:700 ] || return 1
+    [ "$(sha256sum "$bin" | awk '{print $1}')" = "$expected" ] || return 1
+
+    procd_open_instance
+    procd_set_param command "$bin" -service -listen 127.0.0.1:4180 -data "$app" -static "$app/dist"
+    procd_set_param env GOMAXPROCS=2 GOMEMLIMIT=160MiB TZ=CST-8
+    procd_set_param term_timeout 20
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}

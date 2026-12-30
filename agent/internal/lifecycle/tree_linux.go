@@ -33,7 +33,7 @@ func volumePath(p string) string {
 	if p == volume {
 		return "."
 	}
-	if fs.ValidPath(p) && (p == volume+"/apps" || p == app || strings.HasPrefix(p, app+"/") || p == ledger || strings.HasPrefix(p, ledger+"/")) {
+	if fs.ValidPath(p) && (p == volume+"/apps" || p == purgeIntent || p == app || strings.HasPrefix(p, app+"/") || p == ledger || strings.HasPrefix(p, ledger+"/")) {
 		return strings.TrimPrefix(p, volume+"/")
 	}
 	// os.Root rejects absolute paths; no fallback to the original path.

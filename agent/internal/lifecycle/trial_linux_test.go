@@ -139,7 +139,7 @@ func TestManualTrialIsolation(t *testing.T) {
 				other.PlanAction = ""
 				apply(t, "install", other, h)
 			case "unknown-action":
-				o.PlanAction = "purge"
+				o.PlanAction = "unsupported"
 			}
 			trialReject(t, "plan", o, h)
 		})

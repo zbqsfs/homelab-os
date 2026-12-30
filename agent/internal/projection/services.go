@@ -10,6 +10,8 @@ import (
 
 type navEntry struct {
 	ID, Name, Group, URL, HostID string
+	Category                     string
+	LANURL                       string `json:"url_lan"`
 	ContainerIDs                 []string
 	Visible                      *bool
 	Disabled                     bool
@@ -18,7 +20,7 @@ type navEntry struct {
 
 type navigation struct {
 	Services []navEntry
-	Groups   []struct{ ID, Name string }
+	Groups   []struct{ ID, Name, Title string }
 }
 
 func (n *navigation) read(data json.RawMessage) error {
@@ -51,6 +53,7 @@ type check struct {
 	ID, Status       string
 	LastCheck        timestamp `json:"last_check_ts"`
 	Disabled, Paused bool
+	DisplayOnly      bool `json:"display_only"`
 }
 type health map[string]check
 
@@ -88,7 +91,9 @@ func serviceURL(raw string, hosts []string) string {
 func (s *sources) services(v *View, hosts []string) {
 	groups := map[string]string{}
 	for _, g := range s.nav.Groups {
-		groups[g.ID] = safeText(g.Name)
+		if idPattern.MatchString(g.ID) {
+			groups[g.ID] = safeText(cmp.Or(g.Name, g.Title))
+		}
 	}
 	containers := map[string]string{}
 	for _, c := range v.Containers {
@@ -99,16 +104,20 @@ func (s *sources) services(v *View, hosts []string) {
 		if n.Disabled || n.Visible != nil && !*n.Visible || checked.Disabled {
 			continue
 		}
+		// Homeport also uses category -> groups[].id and groups[].title.
+		// Preserve canonical fields when both shapes are present.
+		group := cmp.Or(n.Group, n.Category)
 		item := Service{
 			ID: "service:" + n.ID, Name: cmp.Or(safeText(n.Name), n.ID),
 			Status: normalizeState(checked.Status), CheckedAt: int64(checked.LastCheck),
-			Group: cmp.Or(groups[n.Group], safeText(n.Group)), HostID: n.HostID, ContainerIDs: []string{},
+			Group: cmp.Or(groups[group], safeText(group)), HostID: n.HostID, ContainerIDs: []string{},
 		}
 		if checked.Paused {
 			item.Status = "paused"
 		}
-		if !n.DisplayOnly && n.Visible != nil && *n.Visible {
-			item.URL = serviceURL(n.URL, hosts)
+		if !n.DisplayOnly && !checked.DisplayOnly && n.Visible != nil && *n.Visible {
+			// Select the input first. An unsafe explicit URL must not trigger a fallback.
+			item.URL = serviceURL(cmp.Or(n.URL, n.LANURL), hosts)
 		}
 		for _, ref := range n.ContainerIDs {
 			id := "container:" + strings.TrimPrefix(ref, "container:")

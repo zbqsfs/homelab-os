@@ -131,6 +131,17 @@ func (idx *identities) record(d *Device, ip string) {
 	}
 	idx.owners[ip] = d.MAC
 }
+
+// A supplementary source can confirm the same IP/MAC, never a sibling
+// address of this device.
+func (idx *identities) confirm(d *Device, ip string) {
+	idx.record(d, ip)
+	for i, rec := range d.AddressHistory {
+		if !rec.Historical && rec.IP == ip {
+			d.AddressHistory[i].present = true
+		}
+	}
+}
 func (idx *identities) addAP(v *View, a AP) {
 	if a.MAC != "" {
 		if idx.byAP[a.MAC] != "" {
@@ -145,6 +156,15 @@ func (idx *identities) addAP(v *View, a AP) {
 	v.APs = append(v.APs, a)
 }
 func (idx *identities) homeport(v *View, x addressMap, now time.Time) {
+	counts := make(map[string]int)
+	for _, row := range x.Rows {
+		ip := validIP(row.IP)
+		for _, ep := range row.Devices {
+			if !ep.historical() {
+				counts[ip]++
+			}
+		}
+	}
 	for _, row := range x.Rows {
 		ip := validIP(row.IP)
 		for _, ep := range row.Devices {
@@ -157,7 +177,8 @@ func (idx *identities) homeport(v *View, x addressMap, now time.Time) {
 			d := idx.get(mac)
 			hist := ep.historical()
 			rec := AddressRecord{IP: ip, Plan: safeText(row.Plan), Label: safeText(row.Label), Fixed: row.Fixed, Historical: hist,
-				Since: int64(ep.Since), Sources: textList(ep.Sources), LeaseUntil: int64(ep.Expires), Conflict: row.Mismatch}
+				Since: int64(ep.Since), Sources: textList(ep.Sources), LeaseUntil: int64(ep.Expires), Conflict: row.Mismatch,
+				present: ep.present(), published: ep.present(), ambiguous: counts[ip] != 1}
 			d.AddressHistory = append(d.AddressHistory, rec)
 			if hist {
 				continue
@@ -199,6 +220,7 @@ func (idx *identities) homeport(v *View, x addressMap, now time.Time) {
 			if a := ep.ap(ip); a != nil {
 				idx.addAP(v, *a)
 				if a.Status == "online" {
+					d.AddressHistory[len(d.AddressHistory)-1].present = true
 					d.Status = "online"
 					d.LastSeen = int64(x.Updated)
 				}
@@ -233,7 +255,7 @@ func (s *sources) devices(v *View, now time.Time) {
 		d := idx.get(c.MAC)
 		d.Sources = uniqueAdd(d.Sources, "ac")
 		if c.IP != "" {
-			idx.record(d, c.IP)
+			idx.confirm(d, c.IP)
 		}
 		if d.AP != "" && d.AP != c.apName {
 			d.Conflict = true
@@ -246,7 +268,7 @@ func (s *sources) devices(v *View, now time.Time) {
 	for _, row := range s.nas.Containers {
 		if m := macID(row.MAC); row.Network == "macvlan" && row.IP != "" && m != "" && row.Status == "running" && row.Connected {
 			d := idx.get(m)
-			idx.record(d, row.IP)
+			idx.confirm(d, row.IP)
 			d.Name = cmp.Or(d.Name, row.Name)
 			d.Sources = uniqueAdd(d.Sources, "nas")
 			d.Status = "online"

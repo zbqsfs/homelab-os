@@ -4,7 +4,8 @@ import { fmtBytes, fmtMbps, fmtUptimeZh } from "../../lib/format";
 import { httpPost } from "../../lib/http";
 import { CenteredModal, ModalHeader, CapsuleSeg } from "../../components/v5/UniFiPrimitives";
 import { Events } from "./Network";
-import { Empty, Entry, NodeImage, NodeRef, Outside, Pair, Row, State, label, mbps, stamp, unit, useHome } from "./ui";
+import { Empty, Entry, NodeImage, NodeRef, Outside, Pair, Row, State, label, mbps, spanTime, stamp, unit, useHome } from "./ui";
+import { available, measured } from "./insights";
 import { clientPaths, type Device, type SiteNode } from "./model";
 
 const intents = [
@@ -40,7 +41,11 @@ function Preview({ id }: { id: string }) {
 
 function ClientInfo({ device: d }: { device: Device }) {
   const { data } = useHome();
-  const r = data.traffic.find((r) => r.id === d.id);
+  const resolved = !d.conflict && d.status === "online";
+  const r = resolved && available(data,"devices") ? data.traffic.find((r) => r.id === d.id) : undefined;
+  const rate = measured(r,"rate");
+  const window = measured(r,"window");
+  const today = measured(r,"measured");
   return <>
     <Row name="MAC">{d.mac}</Row>
     <Row name={tr("地址")}>{d.addresses?.join(", ") || "—"}</Row>
@@ -48,9 +53,15 @@ function ClientInfo({ device: d }: { device: Device }) {
     <Row name={tr("分组")}>{d.groups?.join(", ") || "—"}</Row>
     <Row name={tr("来源")}>{d.sources?.map(label).join(", ") || "—"}</Row>
     <Row name={tr("最后确认")}>{stamp(d.lastSeen, true)}</Row>
-    <Row name={tr("实时网速")}><Pair up={mbps(r?.upload)} down={mbps(r?.download)}/></Row>
+    <Row name={r?.windowMs ? `${r.windowMs / 1000} s ${tr("平均")}` : tr("客户端吞吐")}>
+      <Pair up={mbps(rate.upload)} down={mbps(rate.download)}/>
+    </Row>
+    <Row name={tr("窗口流量")}><Pair value={fmtBytes} up={window.upload} down={window.download}/></Row>
+    <Row name={today.ms ? tr("今日已测 {0}",spanTime(today.ms)) : tr("今日已测")}>
+      <Pair value={fmtBytes} up={today.upload} down={today.download}/>
+    </Row>
     <Row name={tr("连接跟踪")}>{r?.flows}</Row>
-    <Row name={tr("实际出口")}>{clientPaths(data.view,d.id).map(label).join(" / ") || "—"}</Row>
+    <Row name={tr("实际出口")}>{(resolved && available(data,"connections") && clientPaths(data.view,d.id).map(label).join(" / ")) || "—"}</Row>
     <Row name={tr("接入点")}>{d.apId ? <NodeRef id={d.apId}/> : d.ap}</Row>
     <Row name={tr("频段")}>{[d.ssid,d.band].filter(Boolean).join(" / ") || "—"}</Row>
     <Row name="RSSI">{unit(d.rssi, " dBm")}</Row>

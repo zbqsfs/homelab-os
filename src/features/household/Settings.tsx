@@ -4,12 +4,18 @@ import { IconArrowDownToLine, IconEye, IconLock, IconPause, IconPlay, IconRefres
 import { keepPageFor } from "../../engine/pageUpdate";
 import { tr, readLangPreference, saveLangPreference, type LangPreference } from "../../i18n";
 import { httpPost } from "../../lib/http";
-import { Entry, More, NodeRef, Panel, Row, State, sourceNames, stamp, useHome } from "./ui";
+import { sourceState } from "./insights";
+import { Empty, Entry, More, NodeRef, Panel, Row, State, Summary, sourceNames, spanTime, stamp, useHome } from "./ui";
 
 const causes: Record<string,string> = {
   read: tr("读取失败，请核对接口、字段和访问范围"),
   expired: tr("快照过期或不完整"),
-  credential: tr("凭据无效，检查授权后重启采集"),
+  credential: tr("凭据无效，请检查读取授权"),
+  missing: tr("尚未收到本地快照，请检查发布程序"),
+  invalid: tr("快照校验失败，请检查签名和格式"),
+};
+const modes = {
+  local: tr("本机读取"), signed: tr("签名快照"), https: "HTTPS", controller: tr("控制器"),
 };
 const providers: Record<string,string> = {
   ips:"Homeport", nav:"Homeport", status:"Homeport", wan:"netifd", devices:"nlbwmon / conntrack",
@@ -19,16 +25,36 @@ const providers: Record<string,string> = {
 
 export function Sources() {
   const { data, reload } = useHome();
+  const [filter, setFilter] = useState("all");
+  const entries = data.sources.map((s) => {
+    const state = sourceState(s,data.time);
+    const group = state === "ok" || state === "unconfigured" ? state : "other";
+    const reason = s.reason && Object.hasOwn(causes,s.reason) ? causes[s.reason]
+      : state === "stale" ? tr("请检查发布时间和设备时钟")
+      : state === "unknown" ? tr("请核对来源时钟") : undefined;
+    return { s, state, group, reason };
+  });
+  const rows = entries.filter((e) => filter === "all" || e.group === filter);
+  const count = (key: string) => entries.filter((e) => e.group === key).length;
   return <>
     <Panel title={tr("数据源")} tools={<button onClick={reload} className="u5-btn u5-btn-secondary">
       <IconRefresh size={15}/>{stamp(data.time)}</button>}>
-      {data.sources.map((s) => <div className="hh-line hh-source" key={s.id}>
-        <span><strong>{sourceNames[s.id] ?? s.id}</strong><small>{providers[s.id]}</small></span>
-        <span><State value={s.status}/>{s.reason && <small>{causes[s.reason] ?? s.reason}</small>}</span>
-        <span><small>{tr("采样时间")}</small>{stamp(s.sampledAt,true)}</span>
+      <Summary items={[[tr("已配置"),entries.length - count("unconfigured")],[tr("正常"),count("ok")],
+        [tr("待检查"),count("other")],[tr("未接入"),count("unconfigured")]]}/>
+      <div className="hh-toolbar"><CapsuleSeg value={filter} onChange={setFilter} ariaLabel={tr("接入状态")}
+        options={[{id:"all",label:tr("全部")},{id:"ok",label:tr("正常")},{id:"other",label:tr("待检查")},
+          {id:"unconfigured",label:tr("未接入")}]}/></div>
+      {rows.map(({s,state,reason}) => <div className="hh-line hh-source" key={s.id}>
+        <span><strong>{sourceNames[s.id] ?? s.id}</strong><small>{providers[s.id]}</small>
+          {s.mode && <small>{modes[s.mode]}</small>}</span>
+        <span><State value={state}/>{reason && <small>{reason}</small>}</span>
+        <span><small>{tr("采样时间")}</small>{stamp(s.sampledAt,true)}
+          {s.sampledAt != null && s.sampledAt <= data.time && <small>{tr("距今 {0}",spanTime(data.time-s.sampledAt))}</small>}</span>
         <span><small>{tr("接收时间")}</small>{stamp(s.receivedAt,true)}</span>
-        <span><small>{tr("有效期至")}</small>{stamp(s.expiresAt,true)}</span>
+        <span><small>{tr("有效期至")}</small>{stamp(s.expiresAt,true)}
+          {state === "ok" && s.expiresAt != null && <small>{tr("剩余 {0}",spanTime(s.expiresAt-data.time))}</small>}</span>
       </div>)}
+      {!rows.length && <Empty>{tr("没有匹配项")}</Empty>}
     </Panel>
     <Panel title={tr("管理入口")}>
       <div className="hh-actions">{Object.keys(data.links).map((name) => <Entry name={name} key={name}/>)}

@@ -22,6 +22,7 @@ import (
 )
 
 type Source struct {
+	localView  bool
 	Origin     string `json:"origin,omitempty"`
 	Address    string `json:"address,omitempty"`
 	Credential string `json:"credential,omitempty"`
@@ -30,6 +31,7 @@ type Source struct {
 	Timeout    int    `json:"timeout"`
 }
 type Profile struct {
+	manifestOK    func() bool
 	Probes        *Probes           `json:"probes,omitempty"`
 	Version       int               `json:"version"`
 	Mode          string            `json:"mode"`
@@ -101,6 +103,9 @@ func Load(dir string) (*Profile, error) {
 // A changed profile requires a restart. Revocation must not leave an old
 // poller running, even if an operator replaces a file with malformed JSON.
 func (p *Profile) unchanged() bool {
+	if p.manifestOK != nil && !p.manifestOK() {
+		return false
+	}
 	for file, sum := range p.hashes {
 		b, e := privateFile(p.DataDir, file)
 		if e != nil || sha256.Sum256(b) != sum {

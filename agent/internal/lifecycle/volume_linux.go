@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -39,6 +40,14 @@ func checkControllers(read func(string) ([]byte, error)) error {
 func CheckVolume(dataDir, mount, device string, minBytes uint64) error {
 	if !cleanAbsolute(dataDir) || !cleanAbsolute(mount) || !strings.HasPrefix(dataDir, mount+"/") {
 		return errors.New("expected a dedicated mount and child data directory")
+	}
+	if mount == "/"+volume {
+		if os.Geteuid() != 0 {
+			return errors.New("root required for household volume")
+		}
+		if err := checkHouseholdLayout(mount, device); err != nil {
+			return err
+		}
 	}
 	for _, p := range []string{mount, dataDir} {
 		fi, err := os.Lstat(p)
@@ -74,6 +83,26 @@ func CheckVolume(dataDir, mount, device string, minBytes uint64) error {
 	return checkSpace(st.Bavail*uint64(st.Bsize), st.Ffree, minBytes)
 }
 
+func trustedVolume(info os.FileInfo) bool {
+	return info.IsDir() && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0022 == 0
+}
+
+// The initial preflight, live plan and observer must agree on the layout.
+// No placeholder UUID or fallback device name is valid on the live volume.
+func checkHouseholdLayout(mount, device string) error {
+	if !byUUID.MatchString(device) {
+		return errors.New("reviewed /dev/disk/by-uuid/<UUID> required")
+	}
+	info, err := os.Lstat(mount)
+	if err != nil || !trustedVolume(info) {
+		return errors.New("missing or untrusted household mount directory")
+	}
+	if err := privateDir(filepath.Join(mount, "apps")); err != nil {
+		return fmt.Errorf("household apps: %w", err)
+	}
+	return nil
+}
+
 func cleanAbsolute(s string) bool {
 	return filepath.IsAbs(s) && filepath.Clean(s) == s && s != "/" && !strings.ContainsAny(s, " \t\r\n\\")
 }
@@ -81,6 +110,18 @@ func cleanAbsolute(s string) bool {
 func checkSpace(free, inodes, minBytes uint64) error {
 	if free < minBytes || inodes < 128 {
 		return errors.New("insufficient free bytes or inodes")
+	}
+	return nil
+}
+
+// Match the trial monitor's reserve before installation. Withdrawal still
+// uses the smaller absolute minimum to allow cleanup on a nearly full disk.
+func checkTrialReserve(available, blocks uint64) error {
+	if blocks == 0 || available > blocks {
+		return errors.New("invalid household volume counters")
+	}
+	if 100*float64(available)/float64(blocks) < 20 {
+		return errors.New("household volume below 20 percent free")
 	}
 	return nil
 }
@@ -109,6 +150,9 @@ func checkMount(table, mount, dataDir, deviceID string) error {
 		if found || fields[2] != deviceID || fields[3] != "/" || sep < 6 || sep+3 >= len(fields) ||
 			!slices.Contains([]string{"ext4", "xfs", "btrfs"}, fields[sep+1]) {
 			return errors.New("unexpected, stacked or non-local mount")
+		}
+		if mount == "/"+volume && fields[sep+1] != "ext4" {
+			return errors.New("household volume requires ext4")
 		}
 		opts := strings.Split(fields[5]+","+fields[sep+3], ",")
 		if !slices.Contains(opts, "rw") || slices.Contains(opts, "ro") || slices.Contains(opts, "noexec") {

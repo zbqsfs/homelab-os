@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/sys/unix"
 	"syscall"
 )
 
@@ -94,7 +95,7 @@ func mkdirPrivate(r tree, path string) error {
 	return nil
 }
 
-// replace installs a fully synced file. New paths use an exclusive link so a
+// replace installs a fully synced file. New paths use an exclusive rename so a
 // concurrent creation cannot be replaced between the precheck and publication.
 func replace(r tree, path string, b []byte, e entry, exclusive bool) error {
 	dir := filepath.Dir(path)
@@ -121,11 +122,16 @@ func replace(r tree, path string, b []byte, e entry, exclusive bool) error {
 		}
 	}
 	if exclusive {
-		if err := r.Link(tmp, path); err != nil {
+		// The temporary and final names share a directory. Publish once
+		// without a crash window containing two links to the same inode.
+		parent, err := r.Open(dir)
+		if err != nil {
 			return errors.Join(err, r.Remove(tmp))
 		}
-		if err := r.Remove(tmp); err != nil {
-			return err
+		defer parent.Close()
+		fd := int(parent.Fd())
+		if err := unix.Renameat2(fd, filepath.Base(tmp), fd, filepath.Base(path), unix.RENAME_NOREPLACE); err != nil {
+			return errors.Join(err, r.Remove(tmp))
 		}
 	} else if err := r.Rename(tmp, path); err != nil {
 		return errors.Join(err, r.Remove(tmp))
@@ -323,11 +329,19 @@ func transact(r tree, tx transaction, release map[string][]byte, hooks hooks) er
 			return err
 		}
 	}
+	// Record provenance before publishing any backup object. If interrupted
+	// before pending, a later transaction can still identify these objects
+	// even if the stopped database has changed in the meantime.
+	if err := writeJSON(r, ledger+"/"+tx.After.Revision+".json", tx, true); err != nil {
+		return err
+	}
 	if err := backup(r, tx.Before); err != nil {
 		return err
 	}
-	if err := writeJSON(r, ledger+"/"+tx.After.Revision+".json", tx, true); err != nil {
-		return err
+	if hooks.afterBackup != nil {
+		if err := hooks.afterBackup(); err != nil {
+			return err
+		}
 	}
 	if err := writeJSON(r, pending, tx, true); err != nil {
 		return err

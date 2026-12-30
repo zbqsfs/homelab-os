@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -67,7 +68,7 @@ func TestCommandNormalExitAndCancelDoneProcess(t *testing.T) {
 	}
 }
 
-func TestPrepareJobAndToolJobNonLinux(t *testing.T) {
+func TestPrepareUninstalledJobs(t *testing.T) {
 	cmd := Command(context.Background(), "true")
 
 	cleanup, err := PrepareJob(cmd, "speed", false)
@@ -76,22 +77,25 @@ func TestPrepareJobAndToolJobNonLinux(t *testing.T) {
 	}
 	cleanup()
 
-	if _, err := PrepareJob(cmd, "speed", true); err == nil {
-		t.Fatal("PrepareJob(installed=true) expected error on non-linux")
-	}
-
 	toolCleanup, err := PrepareToolJob(cmd, "diag", false)
 	if err != nil || toolCleanup == nil {
 		t.Fatalf("PrepareToolJob(installed=false) failed: err=%v cleanupNil=%v", err, toolCleanup == nil)
 	}
 	toolCleanup()
 
-	if _, err := PrepareToolJob(cmd, "diag", true); err == nil {
-		t.Fatal("PrepareToolJob(installed=true) expected error on non-linux")
-	}
-
 	if ErrJobBusy == nil || ErrJobBusy.Error() == "" {
 		t.Fatal("expected non-empty ErrJobBusy")
+	}
+
+	// Only the non-Linux stubs reject installed jobs unconditionally.
+	// Linux cgroup writes belong in the opt-in TestJobLimits.
+	if runtime.GOOS != "linux" {
+		if _, err := PrepareJob(cmd, "speed", true); err == nil {
+			t.Fatal("PrepareJob(installed=true) expected error on non-linux")
+		}
+		if _, err := PrepareToolJob(cmd, "diag", true); err == nil {
+			t.Fatal("PrepareToolJob(installed=true) expected error on non-linux")
+		}
 	}
 }
 

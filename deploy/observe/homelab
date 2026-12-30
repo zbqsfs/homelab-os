@@ -1,0 +1,72 @@
+#!/bin/sh
+# Linux amd64 target. No auto-start, no remote installs or implicit confirmation.
+set -efu
+umask 077
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset CDPATH
+usage() {
+ cat <<'END'
+HomeLab OS · 家庭观测版（Linux amd64）
+  ./homelab package                       核验发行包
+  ./homelab check 绝对配置目录             仅检查观测配置
+  ./homelab trial plan 操作 -root 镜像目录 [参数]
+  ./homelab trial 操作 -root 镜像目录 -confirm-plan 摘要 [参数]
+  ./homelab live plan 操作 -device /dev/disk/by-uuid/UUID [参数]
+  ./homelab live 操作 -device /dev/disk/by-uuid/UUID -confirm-plan 摘要 [参数]
+  ./homelab trial verify -root 镜像目录
+  ./homelab live verify -device /dev/disk/by-uuid/UUID
+操作  install / upgrade / rollback / register / unregister / disable / uninstall / configure / purge / recover
+首次安装另传 -config 绝对目录。卸载前先撤注册并停用，uninstall 执行须加 -keep-data。
+清除仅在已保留卸载或首装失败时执行，另传 -confirm-purge 复核版本。清除本地备份后不可撤销。
+以随包 README.zh-CN.md 为准，先在独立环境核实归档及管理通道。
+END
+}
+fail() { echo "$1" >&2; exit 2; }
+[ "$#" -gt 0 ] || { usage; exit 0; }
+case "$1" in
+ help|--help|-h) usage; exit 0 ;;
+ package|check|trial|live) ;;
+ *) usage >&2; exit 2 ;;
+esac
+base=$(cd -P "$(dirname "$0")" && pwd -P)
+[ -f "$base/SHA256SUMS" ] && [ ! -L "$base/SHA256SUMS" ] || fail "missing release manifest"
+(cd "$base" && sha256sum -c SHA256SUMS >/dev/null) || fail "package checksum mismatch"
+ctl="$base/hlctl"
+bundle="$base/bundle"
+digest=$(cat "$base/BUNDLE.sha256")
+case "$1" in
+ package)
+  [ "$#" = 1 ] || fail "package takes no options"
+  [ "$("$ctl" digest -bundle "$bundle")" = "$digest" ] || fail "bundle mismatch"
+  printf 'OK bundle %s\n' "$digest"
+  exit 0 ;;
+ check)
+  [ "$#" = 2 ] || fail "check needs the private configuration directory"
+  exec "$bundle/homelab-observe" -check -data "$2" ;;
+esac
+[ "$#" -ge 2 ] || fail "missing operation"
+mode=$1; shift
+verb=$1; shift
+if [ "$verb" = plan ]; then
+ [ "$#" -gt 0 ] || fail "missing planned operation"
+ op=$1; shift
+else
+ op=$verb
+fi
+case "$op" in
+ verify) [ "$verb" != plan ] || fail "use verify without plan" ;;
+ install|upgrade|rollback|configure|disable|uninstall|recover|purge|register|unregister) ;;
+ *) fail "unsupported operation" ;;
+esac
+for arg in "$@"; do
+ case "$arg" in
+  -bundle*|--bundle*|-sha256*|--sha256*|-action*|--action*|--) fail "release and action are fixed" ;;
+  -root*|--root*) [ "$mode" = trial ] || fail "live requires a reviewed device, not a root override" ;;
+ esac
+done
+if [ "$verb" = plan ]; then set -- -action "$op" "$@"; fi
+if [ "$mode" = live ]; then set -- -root / "$@"; fi
+case "$op" in
+ install|upgrade) set -- -bundle "$bundle" -sha256 "$digest" "$@" ;;
+esac
+exec "$ctl" "$mode-$verb" "$@"

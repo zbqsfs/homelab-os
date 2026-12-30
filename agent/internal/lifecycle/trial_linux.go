@@ -9,12 +9,20 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 var byUUID = regexp.MustCompile(`^/dev/disk/by-uuid/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 
+// These are the only actions which use the ordinary two-manifest journal.
+// Purge has a separate intent and cannot be replayed by trial-recover.
+func trialMutation(action string) bool {
+	return slices.Contains([]string{"install", "upgrade", "rollback", "disable", "uninstall", "configure"}, action)
+}
+
 // Trial is separate from Run. An offline image flag can never select the
-// live driver. The live driver never writes service files or starts a process.
+// live driver. Only explicit boot registration edits service files. No action starts a process.
 func Trial(op, device string, o Options) (Report, error) {
 	return trial(op, device, o, hooks{})
 }
@@ -31,12 +39,22 @@ func trial(op, device string, o Options, h hooks) (Report, error) {
 	} else if o.PlanAction != "" {
 		return report, errors.New("use -action only for plans")
 	}
-	if !slices.Contains([]string{"install", "verify", "disable", "uninstall", "recover"}, action) || plan && action == "verify" {
+	boot := action == "register" || action == "unregister"
+	if !boot && !trialMutation(action) && action != "recover" && action != "purge" && (plan || action != "verify") {
 		return report, errors.New("unsupported trial action")
 	}
-	if o.ConfirmRevision != "" || o.ConfirmPurge != "" || o.HistorySHA256 != "" || o.ValidateConfig == nil ||
-		action != "install" && (o.Config != "" || o.Bundle != "" || o.SHA256 != "") || o.KeepData && action != "uninstall" {
+	bundle := action == "install" || action == "upgrade"
+	if o.HistorySHA256 != "" || o.ValidateConfig == nil ||
+		(o.ConfirmRevision != "" && (action != "configure" || plan)) ||
+		(o.ConfirmPurge != "" && (action != "purge" || plan)) ||
+		(!bundle && (o.Bundle != "" || o.SHA256 != "")) ||
+		(bundle && (o.Bundle == "" || !digestRE.MatchString(o.SHA256))) ||
+		(o.Config != "" && action != "install" && action != "configure") ||
+		(o.KeepData && action != "uninstall") {
 		return report, errors.New("unexpected trial parameters")
+	}
+	if action == "configure" && (o.Config == "" || !plan && !validID(o.ConfirmRevision)) {
+		return report, errors.New("configure requires -config and execution requires -confirm-revision")
 	}
 	if !plan && action == "uninstall" && !o.KeepData {
 		return report, errors.New("trial uninstall requires -keep-data")
@@ -53,7 +71,8 @@ func trial(op, device string, o Options, h hooks) (Report, error) {
 		if o.Root != "/" || !byUUID.MatchString(device) {
 			return report, errors.New("explicit -root / and reviewed /dev/disk/by-uuid/... required")
 		}
-		report, err = hostChecks(device, true, action != "install" && action != "verify")
+		teardown := action == "unregister" || slices.Contains([]string{"disable", "uninstall", "recover", "purge"}, action)
+		report, err = inspectHost(device, true, teardown, action)
 		if err != nil {
 			return report, err
 		}
@@ -69,6 +88,9 @@ func trial(op, device string, o Options, h hooks) (Report, error) {
 			return report, err
 		}
 		for _, name := range serviceFiles {
+			if (boot || action == "verify") && name != keepFile {
+				continue
+			}
 			if err := verifyEntry(root, name, entry{}); err != nil {
 				return report, err
 			}
@@ -104,7 +126,7 @@ func trial(op, device string, o Options, h hooks) (Report, error) {
 		return report, err
 	}
 	sys := info.Sys().(*syscall.Stat_t)
-	if sys.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
+	if !trustedVolume(info) {
 		return report, errors.New("untrusted volume ownership")
 	}
 	identity := fmt.Sprintf("%d:%d", sys.Dev, sys.Ino)
@@ -120,6 +142,22 @@ func trial(op, device string, o Options, h hooks) (Report, error) {
 		identity += ":" + sum(boot)
 	}
 	t := volumeTree{vol, o.Root}
+	if !boot && action != "verify" {
+		if _, e := t.Lstat(bootReceipt); !os.IsNotExist(e) {
+			return report, errors.New("remove reviewed boot registration first")
+		}
+	}
+	if action == "purge" {
+		err := purgeTrial(t, &report, identity, plan, o, h)
+		return report, err
+	}
+	if _, err := t.Lstat(purgeIntent); !os.IsNotExist(err) {
+		return report, errors.New("purge in progress; review the cleanup plan")
+	}
+	if boot {
+		err := registerBoot(t, &report, action, identity, plan, o, h)
+		return report, err
+	}
 	if err := trialLocked(t, &report, action, identity, plan, o, h); err != nil {
 		return report, err
 	}
@@ -178,10 +216,15 @@ func trialState(t volumeTree, result *Report, op string, o Options) (state, erro
 	if op == "recover" {
 		return s, errors.New("no pending transaction")
 	}
+	// Withdrawing startup never edits the database or runtime profile. The
+	// committed state and separately pinned registration still have to match.
+	if op == "unregister" {
+		return s, nil
+	}
 	if err := syncLogout(t, &s); err != nil {
 		return s, err
 	}
-	if err := checkHistory(t, &s, result, "audit", o); err != nil {
+	if err := checkHistory(t, &s, result, op, o); err != nil {
 		return s, err
 	}
 	if err := validateTree(t, s); err != nil {
@@ -207,13 +250,31 @@ func trialLocked(t volumeTree, result *Report, action, identity string, plan boo
 		if before.Phase == "clean" {
 			return errors.New("no trial files to verify")
 		}
+		host, err := os.OpenRoot(o.Root)
+		if err != nil {
+			return err
+		}
+		defer host.Close()
+		if _, err := t.Lstat(bootReceipt); !os.IsNotExist(err) {
+			if err := checkRegistration(host, t, result.Device); err != nil {
+				return err
+			}
+			result.BootRegistered = true
+			return nil
+		}
+		for _, p := range []string{initFile, stopLink, startLink} {
+			if err := verifyEntry(host, p, entry{}); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	var next state
 	var files map[string][]byte
 	if action == "recover" {
 		tx, err := readTx(t, pending)
-		if err != nil || !tx.Before.Manual || !tx.After.Manual || tx.Operation != "trial-install" && tx.Operation != "trial-disable" && tx.Operation != "trial-uninstall" {
+		op, manual := strings.CutPrefix(tx.Operation, "trial-")
+		if err != nil || !tx.Before.Manual || !tx.After.Manual || !manual || !trialMutation(op) {
 			return errors.New("untrusted pending transaction")
 		}
 		original, err := readTx(t, ledger+"/"+tx.After.Revision+".json")
@@ -230,6 +291,12 @@ func trialLocked(t volumeTree, result *Report, action, identity string, plan boo
 			return errors.New("pending revision mismatch")
 		}
 	} else {
+		if action == "configure" && plan {
+			o.ConfirmRevision = before.Revision
+		}
+		if action == "upgrade" && o.SHA256 == before.Release {
+			return errors.New("release already installed; preserve existing rollback point")
+		}
 		if action == "uninstall" {
 			if before.Phase != "disabled" && before.Phase != "retained" {
 				return errors.New("disable the stopped trial before uninstall")
@@ -273,6 +340,11 @@ func trialLocked(t volumeTree, result *Report, action, identity string, plan boo
 	// every byte to be written or replaced is pinned, including mutable history.
 	targetState := next
 	targetState.Revision = ""
+	// A new upgrade points its rollback record at its own fresh nonce.
+	// Only the intent is stable between preview and execution.
+	if action == "upgrade" {
+		targetState.Rollback = "this-upgrade"
+	}
 	result.PlanDigest = digestOf([]any{"manual-v1", result.Scope, identity, result.Device, action, before, targetState})
 	if plan {
 		return nil
@@ -291,14 +363,7 @@ func trialLocked(t volumeTree, result *Report, action, identity string, plan boo
 		result.Pending = false
 	} else if next.Revision != before.Revision {
 		if _, err := t.Lstat(ledger); os.IsNotExist(err) {
-			if err := t.Mkdir(ledger, 0700); err != nil {
-				return err
-			}
-			if err := fsyncDir(t, volume); err != nil {
-				return err
-			}
-			owner := manualMarker(result.Device)
-			if err := replace(t, ledger+"/owner", owner, dataEntry(owner, 0600), true); err != nil {
+			if err := publishLedger(t, result.Device); err != nil {
 				return err
 			}
 		}
@@ -313,3 +378,43 @@ func trialLocked(t volumeTree, result *Report, action, identity string, plan boo
 }
 
 func manualMarker(device string) []byte { return []byte("manual-v1 " + sum([]byte(device)) + "\n") }
+
+// Publish the directory and proof together. A failure while preparing the
+// marker cannot leave an ownerless ledger that blocks every future plan.
+// The temporary name belongs only to this call. Never adopt an existing one.
+func publishLedger(t volumeTree, device string) (err error) {
+	parent, err := t.Open(volume)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	tmp := ".hlctl-init-" + revision()
+	if err := t.root.Mkdir(tmp, 0700); err != nil {
+		return err
+	}
+	published := false
+	defer func() {
+		if !published {
+			err = errors.Join(err, t.root.Remove(tmp))
+		}
+	}()
+	scratch, err := t.root.OpenRoot(tmp)
+	if err != nil {
+		return err
+	}
+	defer scratch.Close()
+	owner := manualMarker(device)
+	meta := dataEntry(owner, 0600)
+	if err := replace(scratch, "owner", owner, meta, true); err != nil {
+		return err
+	}
+	fd := int(parent.Fd())
+	if err := unix.Renameat2(fd, tmp, fd, filepath.Base(ledger), unix.RENAME_NOREPLACE); err != nil {
+		if verifyEntry(scratch, "owner", meta) == nil {
+			return errors.Join(err, scratch.Remove("owner"))
+		}
+		return err
+	}
+	published = true
+	return parent.Sync()
+}

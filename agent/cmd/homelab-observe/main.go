@@ -22,6 +22,7 @@ func main() {
 	time.Local = time.FixedZone("Asia/Shanghai", 8*3600)
 	syscall.Umask(0077)
 	duration := flag.Duration("trial", 24*time.Hour, "bounded manual trial (max 72h)")
+	service := flag.Bool("service", false, "run the installed observe profile under supervision until stopped")
 	dir := flag.String("data", "", "private directory")
 	dist := flag.String("static", "", "dist directory")
 	listen := flag.String("listen", "127.0.0.1:4180", "nginx upstream")
@@ -30,7 +31,13 @@ func main() {
 	initAuth := flag.Bool("init-auth", false, "initialize or rotate password on stdin")
 	out := flag.String("out", "", "auth.json destination")
 	flag.Parse()
-	if flag.NArg() != 0 || *initAuth && *check {
+	explicitTrial := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "trial" {
+			explicitTrial = true
+		}
+	})
+	if flag.NArg() != 0 || *initAuth && *check || *service && (explicitTrial || *initAuth || *check || *out != "") {
 		log.Fatal("invalid arguments")
 	}
 	if *initAuth {
@@ -57,7 +64,12 @@ func main() {
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err = p.ServeTrial(ctx, *listen, *dist, *url, *duration); err != nil {
+	if *service {
+		err = p.ServeService(ctx, *listen, *dist, *url)
+	} else {
+		err = p.ServeTrial(ctx, *listen, *dist, *url, *duration)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }

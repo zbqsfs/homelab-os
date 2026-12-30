@@ -17,24 +17,25 @@ import (
 )
 
 type Report struct {
-	PlanDigest    string   `json:"planDigest,omitempty"`
-	TargetPhase   string   `json:"targetPhase,omitempty"`
-	TargetRelease string   `json:"targetRelease,omitempty"`
-	Scope         string   `json:"scope"`
-	Phase         string   `json:"phase,omitempty"`
-	Release       string   `json:"release,omitempty"`
-	Revision      string   `json:"revision,omitempty"`
-	Device        string   `json:"device,omitempty"`
-	FreeBytes     uint64   `json:"freeBytes"`
-	FreeInodes    uint64   `json:"freeInodes"`
-	Dependencies  []string `json:"dependencies"`
-	Listeners     []int    `json:"listeners,omitempty"`
-	ExistingRules []string `json:"existingRules,omitempty"`
-	Changes       []string `json:"changes,omitempty"`
-	Retained      []string `json:"retained,omitempty"`
-	Blockers      []string `json:"blockers,omitempty"`
-	Pending       bool     `json:"pending"`
-	HistoryHash   string   `json:"historyHash,omitempty"`
+	BootRegistered bool     `json:"bootRegistered"`
+	PlanDigest     string   `json:"planDigest,omitempty"`
+	TargetPhase    string   `json:"targetPhase,omitempty"`
+	TargetRelease  string   `json:"targetRelease,omitempty"`
+	Scope          string   `json:"scope"`
+	Phase          string   `json:"phase,omitempty"`
+	Release        string   `json:"release,omitempty"`
+	Revision       string   `json:"revision,omitempty"`
+	Device         string   `json:"device,omitempty"`
+	FreeBytes      uint64   `json:"freeBytes"`
+	FreeInodes     uint64   `json:"freeInodes"`
+	Dependencies   []string `json:"dependencies"`
+	Listeners      []int    `json:"listeners,omitempty"`
+	ExistingRules  []string `json:"existingRules,omitempty"`
+	Changes        []string `json:"changes,omitempty"`
+	Retained       []string `json:"retained,omitempty"`
+	Blockers       []string `json:"blockers,omitempty"`
+	Pending        bool     `json:"pending"`
+	HistoryHash    string   `json:"historyHash,omitempty"`
 }
 
 func (r *Report) block(err error) {
@@ -54,9 +55,13 @@ func (r *Report) check() error {
 // are fixed and run without a shell; raw firewall data stays on the host.
 func PreflightLive(device string) (Report, error) { return hostChecks(device, false, false) }
 func hostChecks(device string, manual, teardown bool) (Report, error) {
+	return inspectHost(device, manual, teardown, "")
+}
+func inspectHost(device string, manual, teardown bool, operation string) (Report, error) {
+	boot := operation == "register" || operation == "unregister" || operation == "verify"
 	r := Report{Scope: "linux/amd64 host inspection only", Device: device,
-		Dependencies: []string{"root", "procd", "nginx TLS vhost + password", "nft", "tc inventory", "cgroup v2 cpu memory pids", "dedicated rw,exec volume", "reviewed offline release"},
-		Changes:      []string{"proposed: /" + app, "proposed: /" + ledger, "proposed: /" + initFile, "proposed: /" + keepFile, "proposed: /" + startLink, "proposed: /" + stopLink},
+		Dependencies: []string{"root", "procd", "nginx TLS vhost + password", "nft", "tc inventory", "cgroup v2 cpu memory pids", "dedicated ext4 rw,exec volume by UUID", "reviewed offline release"},
+		Changes:      []string{"proposed: /" + app, "proposed: /" + ledger},
 	}
 	if manual {
 		r.Scope = "manual observer on dedicated volume; stopped files only"
@@ -71,35 +76,41 @@ func hostChecks(device string, manual, teardown bool) (Report, error) {
 	}
 	// apps must exist in a reviewed layout. The observer subdirectory may
 	// legitimately not exist yet; it must not be created by a read-only plan.
-	probe := "/" + app
-	if _, err := os.Lstat(probe); os.IsNotExist(err) {
-		probe = "/" + volume + "/apps"
-	}
-	if manual {
-		probe = "/" + volume + "/apps"
-	}
+	probe := "/" + volume + "/apps"
 	reserve := uint64(minSpace)
 	if teardown {
 		reserve = 8 << 20
 	} else {
 		r.block(CheckControllers())
 	}
-	r.block(CheckVolume(probe, "/"+volume, device, reserve))
 	var st unix.Statfs_t
-	if unix.Statfs("/"+volume, &st) == nil {
+	if err := CheckVolume(probe, "/"+volume, device, reserve); err != nil {
+		r.block(err)
+	} else if err := unix.Statfs("/"+volume, &st); err != nil {
+		r.block(err)
+	} else {
 		r.FreeBytes = st.Bavail * uint64(st.Bsize)
 		r.FreeInodes = st.Ffree
+		if !teardown {
+			r.block(checkTrialReserve(st.Bavail, st.Blocks))
+		}
 	}
 	forbidden := []string{"/etc/homelab-safeops/pending.json", "/etc/init.d/homelab-agent", "/etc/init.d/homelab-guardian", "/" + initFile, "/" + keepFile, "/" + startLink, "/" + stopLink}
 	if manual {
 		forbidden = append(forbidden, "/"+app+"/nikki-mixin.pending-rollback.yaml", "/"+history+"-wal", "/"+history+"-shm", "/"+history+"-journal")
 		if _, err := os.Lstat(cgroup + "homelab-observe"); !os.IsNotExist(err) {
-			r.block(CheckIdleGroup(cgroup + "homelab-observe"))
+			r.block(checkIdleGroup(cgroup+"homelab-observe", !teardown))
 		}
 	} else {
-		forbidden = append(forbidden, "/"+app, "/"+ledger, cgroup+"homelab-observe")
+		forbidden = append(forbidden, "/"+app, "/"+ledger, "/"+purgeIntent, cgroup+"homelab-observe")
 	}
 	for _, p := range forbidden {
+		if operation == "unregister" && strings.HasPrefix(p, "/"+history+"-") {
+			continue
+		}
+		if boot && manual && (p == "/"+initFile || p == "/"+startLink || p == "/"+stopLink) {
+			continue
+		}
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			r.block(fmt.Errorf("review existing or inaccessible %s", p))
 		}
@@ -201,6 +212,9 @@ func imageChecks(r *os.Root, result *Report, op string) error {
 		result.block(errors.New("image is busy or network inventory not clean"))
 	}
 	for _, p := range []string{"etc/homelab-safeops/pending.json", "etc/init.d/homelab-agent", "etc/init.d/homelab-guardian", app + "/nikki-mixin.pending-rollback.yaml", app + "/history.db-wal", app + "/history.db-shm", app + "/history.db-journal"} {
+		if op == "unregister" && strings.HasPrefix(p, history+"-") {
+			continue
+		}
 		if _, err := r.Lstat(p); !os.IsNotExist(err) {
 			result.block(fmt.Errorf("unresolved recovery or database sidecar %s", p))
 		}
@@ -211,7 +225,7 @@ func imageChecks(r *os.Root, result *Report, op string) error {
 			result.block(fmt.Errorf("missing image directory %s", d))
 		}
 	}
-	if !slices.Contains([]string{"audit", "disable", "uninstall", "purge", "recover"}, op) {
+	if !slices.Contains([]string{"audit", "disable", "uninstall", "purge", "recover", "unregister"}, op) {
 		result.block(checkSpace(result.FreeBytes, result.FreeInodes, minSpace))
 		result.block(checkControllers(func(path string) ([]byte, error) {
 			c := inv.Controllers

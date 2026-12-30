@@ -167,11 +167,13 @@ func TestPrivateConfig(t *testing.T) {
 		func(p *Profile) { p.Mode = "control" },
 		func(p *Profile) { p.Clients = []string{"0.0.0.0/0"} },
 		func(p *Profile) {
-			p.Sources["ips"] = Source{"https://nav.example/api/services", "192.0.2.10", "", 10, 30, 2}
+			p.Sources["ips"] = Source{Origin: "https://nav.example/api/services", Address: "192.0.2.10", Credential: "", Interval: 10, TTL: 30, Timeout: 2}
 		},
-		func(p *Profile) { p.Sources["nav"] = Source{"https://example.invalid", "198.51.100.2", "", 10, 30, 2} },
 		func(p *Profile) {
-			p.Sources["status"] = Source{"https://nav.example", "192.0.2.10", "MIHOMO_SECRET", 10, 30, 2}
+			p.Sources["nav"] = Source{Origin: "https://example.invalid", Address: "198.51.100.2", Credential: "", Interval: 10, TTL: 30, Timeout: 2}
+		},
+		func(p *Profile) {
+			p.Sources["status"] = Source{Origin: "https://nav.example", Address: "192.0.2.10", Credential: "MIHOMO_SECRET", Interval: 10, TTL: 30, Timeout: 2}
 		},
 		func(p *Profile) {
 			p.Topology = json.RawMessage(`{"nodes":[{"id":"a","kind":"vm","name":"a","parentId":"a"}]}`)

@@ -12,7 +12,10 @@ import (
 	"homelab-agent/internal/projection"
 )
 
+var errNoPublication = errors.New("no publication")
+
 type sourceState struct {
+	Mode       string `json:"mode,omitempty"`
 	ID         string `json:"id"`
 	Status     string `json:"status"`
 	Reason     string `json:"reason,omitempty"`
@@ -32,6 +35,7 @@ type engine struct {
 	profile      *Profile
 	entries      map[string]*entry
 	meter        meter
+	bindings     projection.BindingTracker
 	view         projection.View
 	states       []sourceState
 	hist         *history
@@ -62,17 +66,29 @@ func (e *engine) checkClock(now time.Time) {
 }
 
 func (e *engine) reset() {
+	e.bindings = projection.BindingTracker{}
 	previous := e.entries
 	e.entries = map[string]*entry{}
 	for _, id := range sourceIDs {
 		status := "unconfigured"
-		if _, ok := e.profile.Sources[id]; ok {
+		var mode string
+		if s, ok := e.profile.Sources[id]; ok {
+			switch {
+			case s.localView:
+				mode = "signed"
+			case id == "devices" || id == "wan":
+				mode = "local"
+			case mihomo(id):
+				mode = "controller"
+			default:
+				mode = "https"
+			}
 			status = "pending"
 			if e.hist.paused {
 				status = "paused"
 			}
 		}
-		e.entries[id] = &entry{sourceState: sourceState{ID: id, Status: status}}
+		e.entries[id] = &entry{sourceState: sourceState{ID: id, Status: status, Mode: mode}}
 		// A pause/resume or clock correction must not retry rejected credentials.
 		if old := previous[id]; old != nil && old.Status == "denied" {
 			e.entries[id].Status = "denied"
@@ -96,12 +112,16 @@ func (e *engine) inputs() map[string]json.RawMessage {
 	return in
 }
 func (x *entry) accept(src Source, raw json.RawMessage, err error, now time.Time) {
-	x.active = false
-	ms := now.UnixMilli()
 	at, ok := projection.SampleTime(x.ID, raw)
 	if !ok {
 		at = now
 	}
+	x.acceptAt(src, raw, err, now, at)
+}
+
+func (x *entry) acceptAt(src Source, raw json.RawMessage, err error, now, at time.Time) {
+	x.active = false
+	ms := now.UnixMilli()
 	if x.next <= ms {
 		x.next = ms + 1000*int64(src.Interval)
 	}
@@ -125,11 +145,21 @@ func (x *entry) accept(src Source, raw json.RawMessage, err error, now time.Time
 		x.raw = nil
 		x.failures = min(6, x.failures+1)
 		x.next = ms + min(int64(3600000), int64(src.Interval)*1000<<x.failures)
+		if src.localView {
+			// No upstream calls. Retry a missing tmpfs publication locally.
+			x.next = ms + int64(src.Interval)*1000
+		}
 		x.Status = "unavailable"
 		x.Reason = "read"
 		if x.SampledAt > 0 || errors.Is(err, projection.ErrStale) {
 			x.Status = "stale"
 			x.Reason = "expired"
+		}
+		if src.localView && !errors.Is(err, projection.ErrStale) {
+			x.Reason = "invalid"
+			if errors.Is(err, errNoPublication) {
+				x.Reason = "missing"
+			}
 		}
 		if errors.Is(err, denied) || errors.Is(err, projection.ErrAuth) {
 			x.Status = "denied"
@@ -160,6 +190,8 @@ func (e *engine) refresh(now time.Time) {
 		e.storageError = true
 		return
 	}
+	ips, flows := e.entries["ips"], e.entries["connections"]
+	e.bindings.Apply(&next, now, ips.SampledAt, ips.ExpiresAt, flows.SampledAt)
 	next.MapRooms(e.profile.Site.RoomPresence)
 	old := e.meter.live
 	hours := e.meter.update(ms, e.entries, e.profile.Sources, next)
@@ -209,6 +241,10 @@ func (e *engine) schedule(ctx context.Context, now time.Time, fetch readFunc, ou
 		x := e.entries[id]
 		if slots <= 0 {
 			break
+		}
+		// One worker reads all four signed controller views together.
+		if id != "version" && mihomo(id) && e.profile.Sources[id].localView {
+			continue
 		}
 		if x.Status == "unconfigured" || x.Status == "denied" || x.active || now.UnixMilli() < x.next {
 			continue
@@ -267,8 +303,7 @@ func (e *engine) run(ctx context.Context, fetch readFunc) error {
 		case r := <-results:
 			e.mu.Lock()
 			if r.generation == e.generation && !e.storageError {
-				x := e.entries[r.id]
-				x.accept(e.profile.Sources[r.id], r.raw, r.err, r.now)
+				e.acceptResult(r)
 			}
 			e.mu.Unlock()
 		case <-ticker.C:

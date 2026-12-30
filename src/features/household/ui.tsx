@@ -6,6 +6,7 @@ import { DeviceIcon } from "../../components/DeviceIcon";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { ContainerLogo } from "../../components/ContainerLogo";
 import { IconArrowDown, IconArrowUp, IconChevronRight, IconExternalLink, IconSearch } from "../../components/v5/KubaiIcons";
+import { sourceState } from "./insights";
 import { safeEntry, type Reading, type SiteNode } from "./model";
 
 export const Household = createContext<{
@@ -38,6 +39,8 @@ export function mbps(n?: number) {
 }
 
 const states: Record<string, string> = {
+  failed: tr("失败"), error: tr("错误"), degraded: tr("降级"), dead: tr("终止"), restarting: tr("重启中"),
+  created: tr("已创建"), starting: tr("启动中"), no_update: tr("未更新"),
   host: tr("宿主机"), vm: tr("虚拟机"), bridge: tr("网桥"), interface: tr("接口"), switch: tr("交换机"),
   container: tr("容器"), service: tr("服务"), device: tr("终端"), ap: tr("接入点"), ac: tr("无线控制器"),
   volume: tr("存储卷"), pool: tr("存储池"), global: tr("全局"), rule: tr("规则"),
@@ -62,7 +65,7 @@ export function label(state?: string) {
 
 export function State({ value }: { value?: string }) {
   const color = ["ok","healthy","available","up","active","online","running"].includes(value ?? "") ? "ok"
-    : ["down","unhealthy","conflict"].includes(value ?? "") ? "bad"
+    : ["down","unhealthy","conflict","error","failed","dead","degraded"].includes(value ?? "") ? "bad"
     : ["stale","denied","unavailable"].includes(value ?? "") ? "warn" : "ink-3";
   return <span className="hh-state" style={{color: "var(--u5-" + color + ")"}}>{label(value)}<i /></span>;
 }
@@ -114,7 +117,7 @@ export function Provenance({ ids, links = [] }: { ids: string[]; links?: string[
     <a className="hh-link" href="#sources">{tr("数据源")}<IconChevronRight size={14}/></a>
     {ids.map((id) => {
       const s = data.sources.find((s) => s.id === id);
-      return <span key={id}>{sourceNames[id]} <State value={s?.status ?? "unconfigured"}/>
+      return <span key={id}>{sourceNames[id]} <State value={s ? sourceState(s,data.time) : "unconfigured"}/>
         {s?.sampledAt && <time title={stamp(s.sampledAt, true)}>{age(data.time,s.sampledAt)}</time>}
       </span>;
     })}
@@ -169,4 +172,18 @@ export function NodeRef({ id }: { id?: string }) {
   return <button className="u5-btn u5-btn-ghost hh-ref" onClick={() => open(found.id)}>
     <NodeImage node={found}/><span>{found.name}</span>
   </button>;
+}
+
+export function Summary({ items }: { items: [string, ReactNode][] }) {
+  return <dl className="hh-summary">{items.map(([title, value]) =>
+    <div key={title}><dt>{title}</dt><dd>{value ?? "—"}</dd></div>)}</dl>;
+}
+
+export function spanTime(ms?: number) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return unit(Math.floor(ms)," ms");
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return tr("{0} 秒",seconds);
+  if (seconds < 3600) return tr("{0} 分 {1} 秒",Math.floor(seconds / 60),seconds % 60);
+  return tr("{0} 小时 {1} 分",Math.floor(seconds / 3600),Math.floor(seconds % 3600 / 60));
 }

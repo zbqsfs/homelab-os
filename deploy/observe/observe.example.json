@@ -27,7 +27,7 @@
   "serviceHosts":["books.home.example","search.home.example"],
   "sources":{
     "wan":{"interval":1,"ttl":4,"timeout":2},
-    "devices":{"interval":10,"ttl":25,"timeout":3},
+    "devices":{"interval":30,"ttl":45,"timeout":3},
     "ips":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":60,"ttl":150,"timeout":4},
     "nav":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":120,"ttl":300,"timeout":3},
     "status":{"origin":"https://nav.home.example","address":"192.0.2.19","interval":60,"ttl":180,"timeout":3},

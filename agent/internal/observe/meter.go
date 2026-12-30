@@ -36,7 +36,13 @@ type line struct {
 type perDevice struct {
 	ID string `json:"id"`
 	rates
-	Flows *int `json:"flows,omitempty"`
+	Flows            *int    `json:"flows,omitempty"`
+	WindowMS         int64   `json:"windowMs,omitempty"`
+	UploadBytes      *uint64 `json:"uploadBytes,omitempty"`
+	DownloadBytes    *uint64 `json:"downloadBytes,omitempty"`
+	MeasuredUpload   *uint64 `json:"measuredUpload,omitempty"`
+	MeasuredDownload *uint64 `json:"measuredDownload,omitempty"`
+	MeasuredMS       int64   `json:"measuredMs,omitempty"`
 }
 type window struct {
 	Time int64 `json:"time"`
@@ -123,6 +129,7 @@ func (m *meter) network(at int64, s Source, next counters) []window {
 
 func (m *meter) proxy(at int64, s Source, v projection.Proxy) {
 	var p, d *pair
+	var badProxy, badDirect bool
 	cur := map[string]pair{}
 	for _, c := range v.Connections {
 		key := c.ID + "|" + c.Kind
@@ -136,16 +143,21 @@ func (m *meter) proxy(at int64, s Source, v projection.Proxy) {
 		if diff == nil {
 			continue
 		}
-		acc := &p
+		acc, overflow := &p, &badProxy
 		switch c.Kind {
 		case "direct":
-			acc = &d
+			acc, overflow = &d, &badDirect
 		case "proxy":
 		default:
 			continue
 		}
 		if *acc == nil {
 			*acc = &pair{}
+		}
+		if *overflow || diff.Upload > math.MaxUint64-(*acc).Upload || diff.Download > math.MaxUint64-(*acc).Download {
+			*overflow = true
+			*acc = nil
+			continue
 		}
 		(*acc).Upload += diff.Upload
 		(*acc).Download += diff.Download
@@ -157,28 +169,69 @@ func (m *meter) proxy(at int64, s Source, v projection.Proxy) {
 	m.byFlow = cur
 }
 
+// Day boundary for the household. The counters are session-local and include
+// only consecutive, fully observed windows on the same address binding.
+func householdDay(ms int64) int64 { return time.UnixMilli(ms).UTC().Add(8*time.Hour).Unix() / 86400 }
+
+func (row *perDevice) recordWindow(total pair, elapsed, at int64, prev perDevice) {
+	row.rates = rate(&total, elapsed)
+	row.WindowMS = elapsed
+	row.UploadBytes, row.DownloadBytes = &total.Upload, &total.Download
+	if householdDay(at-elapsed) != householdDay(at) {
+		return
+	}
+	sum := total
+	if prev.MeasuredMS > 0 {
+		if *prev.MeasuredUpload > math.MaxUint64-total.Upload || *prev.MeasuredDownload > math.MaxUint64-total.Download {
+			return
+		}
+		sum.Upload += *prev.MeasuredUpload
+		sum.Download += *prev.MeasuredDownload
+	}
+	row.MeasuredUpload, row.MeasuredDownload = &sum.Upload, &sum.Download
+	row.MeasuredMS = prev.MeasuredMS + elapsed
+}
+
 // Drop an old reading immediately when identity or reachability changes,
 // even if the address ledger updates less often than the wireless source.
-func (m *meter) reconcile(v projection.View) {
+func (m *meter) reconcile(v projection.View, at int64) map[string][]string {
 	bound := map[string]string{}
-	for _, d := range v.Devices {
-		if d.Status != "online" || d.Conflict || d.MAC == "" || len(d.Addresses) == 0 {
-			continue
-		}
-		ips := slices.Clone(d.Addresses)
-		slices.Sort(ips)
-		bound[d.ID] = strings.ToLower(d.MAC) + "@" + strings.Join(ips, ",")
-	}
-	m.traffic = slices.DeleteFunc(m.traffic, func(row perDevice) bool {
-		return bound[row.ID] == "" || bound[row.ID] != m.bindings[row.ID]
-	})
+	eligible := map[string][]string{}
+	since := map[string]int64{}
 	keep := map[string]bool{}
 	for _, d := range v.Devices {
-		if bound[d.ID] == "" || bound[d.ID] != m.bindings[d.ID] {
+		ips := d.MeterAddresses(at)
+		if len(ips) == 0 {
 			continue
 		}
-		for _, ip := range d.Addresses {
-			keep[strings.ToLower(d.MAC)+"@"+ip] = true
+		slices.Sort(ips)
+		ips = slices.Compact(ips)
+		eligible[d.ID] = ips
+		// New lease evidence can invalidate a cached window even when
+		// the MAC and IP did not change between publications.
+		for _, a := range d.AddressHistory {
+			if !a.Historical && a.Since > since[d.ID] {
+				if _, found := slices.BinarySearch(ips, a.IP); found {
+					since[d.ID] = a.Since
+				}
+			}
+		}
+		prefix := strings.ToLower(d.MAC) + "@"
+		bound[d.ID] = prefix + strings.Join(ips, ",")
+		if bound[d.ID] == m.bindings[d.ID] && since[d.ID] <= m.devicesAt {
+			for _, ip := range ips {
+				keep[prefix+ip] = true
+			}
+		}
+	}
+	m.traffic = slices.DeleteFunc(m.traffic, func(row perDevice) bool {
+		return bound[row.ID] == "" || bound[row.ID] != m.bindings[row.ID] || since[row.ID] > m.devicesAt-row.WindowMS
+	})
+	for i := range m.traffic {
+		row := &m.traffic[i]
+		if householdDay(at) != householdDay(m.devicesAt) || since[row.ID] > m.devicesAt-row.MeasuredMS {
+			row.MeasuredMS = 0
+			row.MeasuredUpload, row.MeasuredDownload = nil, nil
 		}
 	}
 	for k := range m.byAddress {
@@ -187,44 +240,66 @@ func (m *meter) reconcile(v projection.View) {
 		}
 	}
 	m.bindings = bound
+	return eligible
 }
 
 func (m *meter) devices(at int64, s Source, l ledger, v projection.View) {
+	eligible := m.reconcile(v, at)
+	previous := make(map[string]perDevice, len(m.traffic))
+	for _, row := range m.traffic {
+		previous[row.ID] = row
+	}
 	m.traffic = []perDevice{}
 	current := map[string]pair{}
+	elapsed := at - m.devicesAt
+	// The reader reports cumulative counters. Only two complete, unexpired
+	// samples can establish a mean. Never assume the configured interval.
+	fresh := !gap(m.devicesAt, at, s) && elapsed < int64(s.TTL)*1000
 	for _, d := range v.Devices {
-		if d.Conflict || d.Status != "online" || d.MAC == "" {
+		ips := eligible[d.ID]
+		if len(ips) == 0 {
 			continue
 		}
-		var total *pair
-		var flows *int
-		for _, ip := range d.Addresses {
+		complete := fresh
+		var total pair
+		var measured bool
+		row := perDevice{ID: d.ID}
+		for _, ip := range ips {
 			k := strings.ToLower(d.MAC) + "@" + ip
 			next, ok := l.Totals[k]
+			prev, had := m.byAddress[k]
+			if ok != had {
+				// Adding or losing one address must not turn a partial sum
+				// into a rate for the whole device.
+				complete = false
+			}
 			if !ok {
 				continue
 			}
-			if n, ok := l.Active[ip]; ok {
-				if flows == nil {
-					flows = new(int)
-				}
-				*flows += n
-			}
 			current[k] = next
-			prev, ok := m.byAddress[k]
-			if !ok || gap(m.devicesAt, at, s) {
+			if n, ok := l.Active[ip]; ok {
+				if row.Flows == nil {
+					row.Flows = new(int)
+				}
+				*row.Flows += n
+			}
+			if !complete {
 				continue
 			}
-			if diff := delta(&prev, &next); diff != nil {
-				if total == nil {
-					total = &pair{}
-				}
-				total.Upload += diff.Upload
-				total.Download += diff.Download
+			diff := delta(&prev, &next)
+			if diff == nil || diff.Upload > math.MaxUint64-total.Upload || diff.Download > math.MaxUint64-total.Download {
+				complete = false
+				continue
 			}
+			total.Upload += diff.Upload
+			total.Download += diff.Download
+			measured = true
 		}
-		if total != nil || flows != nil {
-			m.traffic = append(m.traffic, perDevice{d.ID, rate(total, at-m.devicesAt), flows})
+		if complete && measured {
+			row.recordWindow(total, elapsed, at, previous[d.ID])
+		}
+		if row.WindowMS > 0 || row.Flows != nil {
+			m.traffic = append(m.traffic, row)
 		}
 	}
 	m.byAddress = current
@@ -253,7 +328,6 @@ func (m *meter) update(t int64, entries map[string]*entry, sources map[string]So
 		m.wanAt = 0
 		wanSample = true
 	}
-	m.reconcile(v)
 	if e := current("devices"); e != nil {
 		if m.devicesAt != e.ReceivedAt {
 			var l ledger
@@ -263,11 +337,21 @@ func (m *meter) update(t int64, entries map[string]*entry, sources map[string]So
 		}
 	} else {
 		m.devicesAt = 0
+		m.byAddress = nil
+		m.bindings = nil
 		m.traffic = []perDevice{}
 	}
+	if m.devicesAt != 0 {
+		m.reconcile(v, t)
+	}
 	if e := current("connections"); e != nil {
-		if m.proxyAt != e.ReceivedAt {
-			m.proxy(e.ReceivedAt, sources["connections"], v.Proxy)
+		at := e.ReceivedAt
+		if sources["connections"].localView {
+			// Polling the same signed file again is not a new counter sample.
+			at = e.SampledAt
+		}
+		if m.proxyAt != at {
+			m.proxy(at, sources["connections"], v.Proxy)
 			proxySample = true
 		}
 	} else if m.proxyAt != 0 {

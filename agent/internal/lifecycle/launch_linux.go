@@ -7,9 +7,14 @@ import (
 	"strings"
 )
 
-// CheckIdleGroup rejects nested cgroups even when cgroup.procs is empty.
-// Limits on the parent would otherwise also apply to unrelated descendants.
+// CheckIdleGroup rejects nested cgroups and both requested and effective
+// freezes. Joining a frozen group would stall startup before the trial timer.
 func CheckIdleGroup(dir string) error {
+	return checkIdleGroup(dir, true)
+}
+
+// A stopped installation can still be withdrawn from an empty frozen group.
+func checkIdleGroup(dir string, requireThawed bool) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return errors.New("expected an existing resource group")
@@ -31,18 +36,42 @@ func CheckIdleGroup(dir string) error {
 	if err != nil {
 		return err
 	}
+	seen := map[string]bool{"populated": false}
+	if requireThawed {
+		seen["frozen"] = false
+	}
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if line == "populated 0" {
-			return nil
+		key, value, _ := strings.Cut(line, " ")
+		if duplicate, required := seen[key]; required {
+			if duplicate || value != "0" {
+				return errors.New("resource group populated, frozen or status ambiguous")
+			}
+			seen[key] = true
 		}
 	}
-	return errors.New("resource group is populated or unknown")
+	if !seen["populated"] || requireThawed && !seen["frozen"] {
+		return errors.New("incomplete resource group status")
+	}
+	if requireThawed {
+		request, err := os.ReadFile(filepath.Join(dir, "cgroup.freeze"))
+		if err != nil || strings.TrimSpace(string(request)) != "0" {
+			return errors.New("resource group freeze pending or unknown")
+		}
+	}
+	return nil
+}
+
+func validLaunchDir(dir, mode string) bool {
+	return mode == "observe" && dir == "/"+app || mode == "probe" && dir != "/"+app
 }
 
 // CheckLaunch is called under the same exclusive volume lock as live-disable.
 // An executable already mapped at the time of disable must not resume startup.
 // Standalone profiles (e.g. a dedicated probe) use a separate private directory.
-func CheckLaunch(mount, dir, device string) error {
+func CheckLaunch(mount, dir, device, mode string) error {
+	if !validLaunchDir(dir, mode) {
+		return errors.New("observe requires the installed directory and probe requires a separate directory")
+	}
 	running, err := os.Stat("/proc/self/exe")
 	if err != nil {
 		return err
