@@ -1,0 +1,9 @@
+{
+  "domain": "homelab_observe",
+  "name": "HomeLab Observe",
+  "version": "1.0.0",
+  "codeowners": [],
+  "documentation": "https://github.com/zbqsfs/homelab-os",
+  "iot_class": "local_polling",
+  "requirements": []
+}

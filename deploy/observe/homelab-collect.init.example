@@ -1,0 +1,72 @@
+#!/bin/sh /etc/rc.common
+# Collector companion to the verified observer. Never mounts or configures networks.
+START=96
+STOP=09
+USE_PROCD=1
+
+hl_reader() {
+    procd_open_instance "$1"
+    procd_set_param command "$2" run
+    procd_set_param env GOMAXPROCS=1 GOMEMLIMIT=80MiB
+    procd_set_param limits core="0 0"
+    procd_set_param term_timeout 15
+    procd_close_instance
+}
+
+hl_pinned() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%a:%u:%g:%h' "$1")" = 700:0:0:1 ] &&
+        [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
+}
+
+start_service() {
+    local mount=/mnt/hl-data init=/etc/init.d/homelab-observe inbox=/tmp/hl-collector
+    local dev identity item uuid mode ha=0
+    local inputs="$mount/hl-inputs/hl-inputs" controller="$mount/hl-mihomo-read/hl-mihomo-read" reader="$mount/hl-ha-read/hl-ha-read"
+    umask 077
+    ulimit -c 0 || return 1
+    [ -f "$init" ] && [ ! -L "$init" ] && [ "$(stat -c '%a:%u:%g:%h' "$init")" = 700:0:0:1 ] || return 1
+    uuid="$(sed -n "s/^    local uuid='\([a-f0-9-]*\)'$/\1/p" "$init")" || return 1
+    [ "${#uuid}" = 36 ] || return 1
+    dev="$(readlink -f "/dev/disk/by-uuid/$uuid")" && [ -b "$dev" ] || return 1
+    identity="$(cat "/sys/class/block/${dev##*/}/dev")" && [ -n "$identity" ] || return 1
+    awk -v id="$identity" -v m="$mount" -v t="$inbox" '
+        $5==m {n++;if($3!=id || $4!="/" || $0 !~ / - ext4 / || $6 !~ /^rw(,|$)/ || $6 ~ /(^|,)noexec(,|$)/) bad=1}
+        ($5=="/" || $5=="/overlay") && $3==id {bad=1}
+        index($5,m"/")==1 || $5==t || index($5,t"/")==1 {bad=1}
+        END {exit !(n==1 && !bad)}
+    ' /proc/self/mountinfo || return 1
+    [ "$(readlink -f "$mount")" = "$mount" ] || return 1
+    case "$(stat -c '%u:%g:%a' "$mount")" in 0:0:7[0145][0145]) ;; *) return 1 ;; esac
+    for item in "$mount/apps" "$mount/apps/hl-home" "$mount/.homelab-lifecycle" "$mount/hl-collector" "$mount/hl-inputs" "$mount/hl-mihomo-read" "$mount/hl-ha-read"; do
+        [ -d "$item" ] && [ ! -L "$item" ] && [ "$(stat -c '%a:%u:%g' "$item")" = 700:0:0 ] || return 1
+    done
+    for item in "$mount/.homelab-lifecycle/pending.json" "$mount/.homelab-cleanup.json"; do
+        [ ! -e "$item" ] && [ ! -L "$item" ] || return 1
+    done
+    item="$mount/.homelab-lifecycle/boot-registration.json"
+    [ -f "$item" ] && [ ! -L "$item" ] && [ "$(stat -c '%a:%u:%g:%h' "$item")" = 600:0:0:1 ] || return 1
+    hl_pinned "$inputs" @INPUTS_SHA256@ || return 1
+    hl_pinned "$controller" @MIHOMO_SHA256@ || return 1
+    hl_pinned "$reader" @HA_SHA256@ || return 1
+    [ "$(readlink -f /tmp)" = /tmp ] && [ "$(stat -f -c %T /tmp)" = tmpfs ] && [ "$(stat -c '%a:%u:%g' /tmp)" = 1777:0:0 ] || return 1
+    [ -d "$inbox" ] || mkdir -m700 "$inbox" || return 1
+    [ ! -L "$inbox" ] && [ "$(stat -c '%a:%u:%g' "$inbox")" = 700:0:0 ] || return 1
+    for item in "$inbox"/* "$inbox"/.[!.]* "$inbox"/..?*; do
+        [ ! -L "$item" ] || return 1
+        [ -e "$item" ] || continue
+        case "${item##*/}" in mihomo.view|ips.view|nav.view|status.view|ac.view|pve.view|nas.view|ha.view) ;; *) return 1 ;; esac
+        [ -f "$item" ] && [ "$(stat -c '%a:%u:%g:%h' "$item")" = 600:0:0:1 ] || return 1
+    done
+    [ "$("$controller" check)" = OK ] || return 1
+    mode="$("$inputs" check)" || return 1
+    case "$mode" in disabled|'enabled '[1-5]) ;; *) return 1 ;; esac
+    if [ -e "$mount/hl-ha-read/ca.pem" ] || [ -L "$mount/hl-ha-read/ca.pem" ]; then
+        "$reader" check >/dev/null || return 1
+        ha=1
+    fi
+    hl_reader mihomo "$controller"
+    if [ "$mode" != disabled ]; then hl_reader inputs "$inputs"; fi
+    if [ "$ha" = 1 ]; then hl_reader ha "$reader"; fi
+    # procd sends TERM on stop. Each publisher only withdraws its own signed files.
+    return 0
+}

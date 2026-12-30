@@ -45,3 +45,24 @@ agent/hl-rescue
 agent/hl-share
 agent/hl-container-bridge
 agent/hl-brief
+
+# Household suite. Keep release archives, site settings and identities outside the checkout.
+*.seed
+*.ticket
+*.view
+*.tar.gz
+__pycache__/
+**/homelab-private/
+**/hl-ha-read/ticket
+endpoint.json
+suite.local.json
+upgrade.json
+sources.json
+agent/hl-site
+agent/hl-suite
+agent/hl-ha-read
+agent/hl-inputs
+agent/hl-mihomo-read
+# Per-site collector setup and authorization files
+policy.json
+**/.homelab-suite/

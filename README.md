@@ -1,6 +1,8 @@
 # HomeLab OS
 
-**本地适配分支**　家庭观测版使用独立入口，见[使用与隔离验收](docs/OBSERVE.zh-CN.md)和[实机试用与独立管理工具](docs/TRIAL.zh-CN.md)。下文的原版部署步骤只适用于旧站点。
+**家庭观测版**　从本分支构建 Linux amd64 套件，按[统一安装、升级与保留卸载](docs/SUITE.zh-CN.md)准备站点与可选采集器。
+
+**其他入口**　家庭观测版使用独立入口，见[使用与隔离验收](docs/OBSERVE.zh-CN.md)和[实机试用与独立管理工具](docs/TRIAL.zh-CN.md)。下文的原版部署步骤只适用于旧站点。
 
 <a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
   <picture>

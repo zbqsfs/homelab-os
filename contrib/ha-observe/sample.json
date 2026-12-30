@@ -1,0 +1,16 @@
+{
+  "rooms": [{
+    "id": "sample",
+    "area_id": "demo_space",
+    "name": "示例房间",
+    "presence": {"entity_id": "binary_sensor.demo_presence", "registry_id": "demo_presence_ref", "platform": "demo"},
+    "lux": {"entity_id": "sensor.demo_light", "registry_id": "demo_light_ref", "platform": "demo"}
+  }],
+  "bluetooth": [{
+    "id": "sample_tag",
+    "name": "示例标签",
+    "roomId": "sample",
+    "device_id": "demo_device",
+    "battery": {"entity_id": "sensor.demo_power", "registry_id": "demo_battery_ref", "platform": "bthome"}
+  }]
+}

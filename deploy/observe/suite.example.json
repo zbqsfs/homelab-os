@@ -1,0 +1,11 @@
+{
+  "device": "/dev/disk/by-uuid/REPLACE-WITH-VERIFIED-ID",
+  "host": "console.home.example",
+  "gateway": "192.0.2.1",
+  "lan": "192.0.2.0/24",
+  "clients": ["192.0.2.10"],
+  "retentionDays": 7,
+  "links": {},
+  "protected": [],
+  "serviceHosts": []
+}
