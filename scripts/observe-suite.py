@@ -50,8 +50,11 @@ def valid_path(p):
 
 
 def plain(path, limit=2 << 20):
-    check(path.resolve() == path.absolute() and path.is_file() and path.stat().st_nlink == 1
-          and 0 < path.stat().st_size <= limit, "expected a bounded regular input")
+    # Check the original components before resolving '..', which could hide a symlink.
+    path = Path.cwd() / path
+    check(not any(p.is_symlink() for p in (path, *path.parents)), "input path contains a symlink")
+    check(path.is_file() and path.stat().st_nlink == 1 and 0 < path.stat().st_size <= limit,
+          "expected a bounded regular input")
     return path.read_bytes()
 
 

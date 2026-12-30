@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tarfile
@@ -48,6 +49,24 @@ class Packaging(unittest.TestCase):
         self.path.write_bytes(raw + b" ")
         with self.assertRaises(ValueError):
             s.previous(self.path, s.sha(self.path.read_bytes()))
+
+    def test_relative_predecessor_and_link_refusal(self):
+        raw = s.canonical(self.item)
+        self.path.write_bytes(raw)
+        build = self.root / "checkout"
+        build.mkdir()
+        (build / "alias").symlink_to(build, target_is_directory=True)
+        (build / "file").symlink_to(self.path)
+        cwd = Path.cwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(build)
+        self.assertEqual(s.previous(Path("../upgrade.json"), s.sha(raw)), self.item)
+        for path in ("file", "alias/../upgrade.json", "../checkout/alias/../upgrade.json"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                s.previous(Path(path), s.sha(raw))
+        Path("copy").hardlink_to(self.path)
+        with self.assertRaises(ValueError):
+            s.previous(Path("../upgrade.json"), s.sha(raw))
 
     def test_unknown_file_template_and_mode(self):
         for edit in ("foreign", "template", "mode", "asset", "device", "path"):
